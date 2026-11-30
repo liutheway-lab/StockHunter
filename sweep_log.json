@@ -4829,8 +4829,16 @@
    "ext": 41305.0,
    "trend": "逆勢",
    "ratio": 0.9,
-   "status": "wait",
-   "result": null
+   "status": "track",
+   "result": null,
+   "entry": 41266.0,
+   "stop": 41305.0,
+   "stop2": 41290.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
