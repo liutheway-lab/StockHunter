@@ -4920,8 +4920,8 @@
    "ext": 41004.0,
    "trend": "順勢",
    "ratio": 3.3,
-   "status": "wait",
-   "result": null
+   "status": "done",
+   "result": "失敗"
   }
  ],
  "meta": {
