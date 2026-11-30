@@ -4922,6 +4922,21 @@
    "ratio": 3.3,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-01",
+   "sess": "1",
+   "t": 2155,
+   "ts": "2026-11-30T22:00+08:00",
+   "name": "盤中波段低 40,926@21:40",
+   "tier": "小",
+   "dir": "long",
+   "level": 40926.0,
+   "ext": 40923.0,
+   "trend": "順勢",
+   "ratio": 0.8,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
