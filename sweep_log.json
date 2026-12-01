@@ -5210,16 +5210,16 @@
    "ext": 42158.0,
    "trend": "逆勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 41989.0,
    "stop": 42158.0,
    "stop2": 42158.0,
-   "bars": 20,
+   "bars": 21,
    "rf": 1.5502958579881656,
    "rn": 1.5502958579881656,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   },
   {
    "day": "2026-12-02",
