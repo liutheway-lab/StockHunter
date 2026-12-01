@@ -5284,11 +5284,11 @@
    "entry": 42198.0,
    "stop": 41727.0,
    "stop2": 41893.0,
-   "bars": 0,
+   "bars": 1,
    "rf": 0.0,
    "rn": 0.0,
    "sf": false,
-   "sn": false
+   "sn": true
   }
  ],
  "meta": {
