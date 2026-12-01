@@ -5072,16 +5072,16 @@
    "ext": 41705.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 41590.0,
    "stop": 41705.0,
    "stop2": 41705.0,
-   "bars": 12,
+   "bars": 13,
    "rf": 1.0434782608695652,
    "rn": 1.0434782608695652,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   }
  ],
  "meta": {
