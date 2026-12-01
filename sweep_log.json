@@ -4975,6 +4975,21 @@
    "ratio": 15.7,
    "status": "wait",
    "result": null
+  },
+  {
+   "day": "2026-12-01",
+   "sess": "0",
+   "t": 900,
+   "ts": "2026-12-01T09:05+08:00",
+   "name": "上個交易日高 41,305@13:45",
+   "tier": "大",
+   "dir": "short",
+   "level": 41305.0,
+   "ext": 41440.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
