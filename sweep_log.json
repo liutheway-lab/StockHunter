@@ -5105,6 +5105,29 @@
    "rn": 0.0,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-02",
+   "sess": "1",
+   "t": 1805,
+   "ts": "2026-12-01T18:10+08:00",
+   "name": "創新高追多 41,680@16:05",
+   "tier": "破",
+   "dir": "long",
+   "level": 41680.0,
+   "ext": 41470.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 41694.0,
+   "stop": 41470.0,
+   "stop2": 41470.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
