@@ -1221,6 +1221,27 @@ def pick_track(ql, now):
     return max(cands, key=lambda x: G._num(x.get("CTotalVolume")) or 0) if cands else near
 
 
+_MIS = {"s": None}
+_MIS_HEAD = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+             "Accept": "application/json, text/plain, */*", "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+             "Content-Type": "application/json;charset=UTF-8", "Origin": "https://mis.taifex.com.tw",
+             "Referer": "https://mis.taifex.com.tw/futures/"}
+
+
+def _mis_session():
+    """像瀏覽器一樣：完整的標頭、先逛一次首頁拿 cookie、之後重複使用同一個連線。以前只送 'Mozilla/5.0'，容易被期交所前面的防護層當成機器人（回 520／403）"""
+    s = _MIS["s"]
+    if s is None:
+        s = requests.Session()
+        s.headers.update(_MIS_HEAD)
+        try:
+            s.get("https://mis.taifex.com.tw/futures/", timeout=10, headers={"Accept": "text/html,application/xhtml+xml,*/*"})
+        except Exception:
+            pass                                          # 首頁逛不到不要緊，API 照打
+        _MIS["s"] = s
+    return s
+
+
 def quote_full(now=None, mt=None):
     """近月台指期：{last, high, low, vol}（高低、累計成交量都是這個盤到目前為止）；沒開盤回 None。mt 可指定盤別"""
     now = now or datetime.now(TZ)
@@ -1229,11 +1250,14 @@ def quote_full(now=None, mt=None):
         return None
     body = {"MarketType": mt, "SymbolType": "F", "KindID": "1", "CID": "TXF",
             "ExpireMonth": "", "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"}
-    r = requests.post(G.MIS_URL, json=body, timeout=15,
-                      headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json;charset=UTF-8",
-                               "Origin": "https://mis.taifex.com.tw", "Referer": "https://mis.taifex.com.tw/futures/"})
-    r.raise_for_status()
-    j = r.json()
+    s = _mis_session()
+    try:
+        r = s.post(G.MIS_URL, json=body, timeout=15)
+        r.raise_for_status()
+        j = r.json()
+    except Exception:
+        _MIS["s"] = None                                 # 出錯就丟掉這個連線（含 cookie），下次重新建一個
+        raise
     if str(j.get("RtCode")) != "0":
         raise ValueError(f"期交所回應異常：{j.get('RtMsg')}")
     ql = (j.get("RtData") or {}).get("QuoteList") or []
@@ -2020,7 +2044,7 @@ class Runner:
             except Exception as e:
                 r = 0
                 self.errs += 1
-                if "403" in str(e) or "429" in str(e):                # 期交所擋掉（太頻繁 or 這個 IP）：不要再一直敲，先冷卻，越擋越久
+                if re.search(r"\b(403|429|52\d)\b", str(e)):                # 期交所擋掉（太頻繁 or 這個 IP）：不要再一直敲，先冷卻，越擋越久
                     self.blocked += 1
                 else:
                     self.blocked = 0
@@ -2033,10 +2057,11 @@ class Runner:
                     try:
                         why = type(e).__name__
                         txt = str(e)
-                        for code in ("403", "429", "500", "502", "503", "504"):
-                            if code in txt:
-                                why = f"HTTP {code}"
-                                break
+                        m_ = re.search(r"\b([45]\d\d)\b", txt)
+                        if m_:
+                            why = f"HTTP {m_.group(1)}"
+                        elif "Connection" in txt or "Remote" in txt:
+                            why = "連線被中斷"
                         self.send(["⚠️ 期貨報價連續抓不到", f"已 {int(time.time() - self.err_since)} 秒", f"原因 {why[:24]}", "掃蕩提醒可能失效"])
                     except Exception:
                         pass
