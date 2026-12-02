@@ -5503,6 +5503,29 @@
    "rn": 0.6613756613756614,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-03",
+   "sess": "1",
+   "t": 2230,
+   "ts": "2026-12-02T22:35+08:00",
+   "name": "高檔放量滯漲 41,375@22:35",
+   "tier": "滯漲",
+   "dir": "short",
+   "level": 41375.0,
+   "ext": 41375.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 41210.0,
+   "stop": 41375.0,
+   "stop2": 41375.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
