@@ -5312,6 +5312,21 @@
    "rn": 0.0,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-02",
+   "sess": "0",
+   "t": 845,
+   "ts": "2026-12-02T08:50+08:00",
+   "name": "今日全天高 42,281@00:00",
+   "tier": "大",
+   "dir": "short",
+   "level": 42281.0,
+   "ext": 42332.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
