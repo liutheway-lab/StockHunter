@@ -5480,6 +5480,29 @@
    "ratio": 2.4,
    "status": "wait",
    "result": null
+  },
+  {
+   "day": "2026-12-03",
+   "sess": "1",
+   "t": 2120,
+   "ts": "2026-12-02T21:25+08:00",
+   "name": "低點墊高 41,080",
+   "tier": "轉折",
+   "dir": "long",
+   "level": 41080.0,
+   "ext": 41080.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 41269.0,
+   "stop": 41080.0,
+   "stop2": 41080.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
