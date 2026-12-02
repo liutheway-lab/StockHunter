@@ -5498,7 +5498,7 @@
    "entry": 41269.0,
    "stop": 41080.0,
    "stop2": 41080.0,
-   "bars": 19,
+   "bars": 20,
    "rf": 1.0211640211640212,
    "rn": 1.0211640211640212,
    "sf": false,
@@ -5539,8 +5539,16 @@
    "ext": 41462.0,
    "trend": "順勢",
    "ratio": 2.7,
-   "status": "wait",
-   "result": null
+   "status": "track",
+   "result": null,
+   "entry": 41280.0,
+   "stop": 41462.0,
+   "stop2": 41450.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
