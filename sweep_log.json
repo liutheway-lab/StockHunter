@@ -5363,12 +5363,12 @@
    "ext": 41839.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 41343.0,
    "stop": 41839.0,
    "stop2": 41558.0,
-   "bars": 23,
+   "bars": 24,
    "rf": 0.6834677419354839,
    "rn": 1.5767441860465117,
    "sf": false,
@@ -5391,11 +5391,11 @@
    "entry": 41099.0,
    "stop": 41461.0,
    "stop2": 41268.0,
-   "bars": 2,
+   "bars": 3,
    "rf": 0.26243093922651933,
    "rn": 0.5621301775147929,
    "sf": false,
-   "sn": false
+   "sn": true
   }
  ],
  "meta": {
