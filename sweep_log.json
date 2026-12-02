@@ -5572,6 +5572,29 @@
    "rn": 0.0,
    "sf": true,
    "sn": true
+  },
+  {
+   "day": "2026-12-03",
+   "sess": "1",
+   "t": 2320,
+   "ts": "2026-12-02T23:25+08:00",
+   "name": "創新低追空 40,954@18:20",
+   "tier": "破",
+   "dir": "short",
+   "level": 40954.0,
+   "ext": 41462.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 40851.0,
+   "stop": 41462.0,
+   "stop2": 41234.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
