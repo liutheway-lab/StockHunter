@@ -5669,8 +5669,8 @@
    "ext": 41484.0,
    "trend": "逆勢",
    "ratio": 3.5,
-   "status": "wait",
-   "result": null
+   "status": "done",
+   "result": "失敗"
   },
   {
    "day": "2026-12-04",
@@ -5684,16 +5684,16 @@
    "ext": 41480.0,
    "trend": "逆勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 41510.0,
    "stop": 41480.0,
    "stop2": 41480.0,
-   "bars": 0,
+   "bars": 1,
    "rf": 0.0,
    "rn": 0.0,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   }
  ],
  "meta": {
