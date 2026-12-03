@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-02 15:51",
- "data_date": "2026-12-02",
+ "generated_at": "2026-12-03 15:51",
+ "data_date": "2026-12-03",
  "layer": 2,
  "layer_name": "多頭",
  "active": [
@@ -25,15 +25,15 @@
     "suffix": ".TW",
     "industry": "電子通路業",
     "market": "上市",
-    "close": 79.9,
-    "chase": 83.1,
-    "stop1": 74.8,
+    "close": 80.2,
+    "chase": 83.5,
+    "stop1": 75.2,
     "target": 88.9,
     "key": 82.0,
-    "days": 6,
-    "turnover": 451951205,
-    "score": 10.2,
-    "prev": 79.4
+    "days": 7,
+    "turnover": 447808103,
+    "score": 10.5,
+    "prev": 79.9
    }
   ]
  },
