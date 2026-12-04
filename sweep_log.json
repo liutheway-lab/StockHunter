@@ -5915,6 +5915,29 @@
    "rn": 1.2,
    "sf": true,
    "sn": true
+  },
+  {
+   "day": "2026-12-07",
+   "sess": "1",
+   "t": 1920,
+   "ts": "2026-12-04T19:25+08:00",
+   "name": "二次上攻量縮 40,864@18:35",
+   "tier": "二攻",
+   "dir": "short",
+   "level": 40864.0,
+   "ext": 40889.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 40781.0,
+   "stop": 40889.0,
+   "stop2": 40889.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
