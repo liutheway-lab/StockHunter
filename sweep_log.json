@@ -5928,16 +5928,16 @@
    "ext": 40889.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 40781.0,
    "stop": 40889.0,
    "stop2": 40889.0,
-   "bars": 14,
+   "bars": 15,
    "rf": 0.37037037037037035,
    "rn": 0.37037037037037035,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   },
   {
    "day": "2026-12-07",
