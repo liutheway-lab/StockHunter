@@ -5953,6 +5953,21 @@
    "ratio": 1.2,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-07",
+   "sess": "1",
+   "t": 2130,
+   "ts": "2026-12-04T21:35+08:00",
+   "name": "長上影線高點 41,176@21:35",
+   "tier": "影線",
+   "dir": "short",
+   "level": 41176.0,
+   "ext": 41176.0,
+   "trend": "順勢",
+   "ratio": 14.3,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
