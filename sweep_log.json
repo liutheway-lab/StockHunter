@@ -5837,8 +5837,8 @@
    "ext": 42489.0,
    "trend": "逆勢",
    "ratio": null,
-   "status": "wait",
-   "result": null
+   "status": "done",
+   "result": "失敗"
   },
   {
    "day": "2026-12-04",
