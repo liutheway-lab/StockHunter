@@ -5839,6 +5839,21 @@
    "ratio": null,
    "status": "wait",
    "result": null
+  },
+  {
+   "day": "2026-12-04",
+   "sess": "0",
+   "t": 850,
+   "ts": "2026-12-04T08:55+08:00",
+   "name": "長下影線低點 42,342@08:55",
+   "tier": "影線",
+   "dir": "long",
+   "level": 42342.0,
+   "ext": 42342.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
