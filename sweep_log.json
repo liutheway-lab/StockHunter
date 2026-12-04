@@ -5824,6 +5824,21 @@
    "ratio": 22.0,
    "status": "wait",
    "result": null
+  },
+  {
+   "day": "2026-12-04",
+   "sess": "0",
+   "t": 845,
+   "ts": "2026-12-04T08:50+08:00",
+   "name": "今日全天高 42,440@00:00",
+   "tier": "大",
+   "dir": "short",
+   "level": 42440.0,
+   "ext": 42489.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
