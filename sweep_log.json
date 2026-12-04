@@ -5976,6 +5976,29 @@
    "rn": 27.272727272727273,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-07",
+   "sess": "1",
+   "t": 2305,
+   "ts": "2026-12-04T23:10+08:00",
+   "name": "高點降低 40,912",
+   "tier": "轉折",
+   "dir": "short",
+   "level": 40912.0,
+   "ext": 40912.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 40483.0,
+   "stop": 40912.0,
+   "stop2": 40912.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
