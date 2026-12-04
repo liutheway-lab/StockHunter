@@ -5892,6 +5892,21 @@
    "ratio": null,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-07",
+   "sess": "1",
+   "t": 1700,
+   "ts": "2026-12-04T17:05+08:00",
+   "name": "本盤高 40,758@15:15",
+   "tier": "大",
+   "dir": "short",
+   "level": 40758.0,
+   "ext": 40777.0,
+   "trend": "順勢",
+   "ratio": 2.5,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
