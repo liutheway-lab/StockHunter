@@ -1,14 +1,12 @@
 {
- "generated_at": "2026-12-03 15:51",
- "data_date": "2026-12-03",
- "layer": 2,
- "layer_name": "多頭",
+ "generated_at": "2026-12-04 15:51",
+ "data_date": "2026-12-04",
+ "layer": 3,
+ "layer_name": "盤整／轉折",
  "active": [
-  "pullback",
-  "flag",
-  "breakout"
+  "pullback"
  ],
- "risk": false,
+ "risk": true,
  "stab_ok": true,
  "hits": {
   "pullback": [],
@@ -25,15 +23,15 @@
     "suffix": ".TW",
     "industry": "電子通路業",
     "market": "上市",
-    "close": 80.2,
-    "chase": 83.5,
-    "stop1": 75.2,
+    "close": 78.8,
+    "chase": 82.0,
+    "stop1": 74.5,
     "target": 88.9,
     "key": 82.0,
-    "days": 7,
-    "turnover": 447808103,
-    "score": 10.5,
-    "prev": 79.9
+    "days": 8,
+    "turnover": 428606634,
+    "score": 11.0,
+    "prev": 80.2
    }
   ]
  },
