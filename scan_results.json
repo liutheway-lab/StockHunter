@@ -1,13 +1,11 @@
 {
- "generated_at": "2026-12-04 15:51",
- "data_date": "2026-12-04",
- "layer": 3,
- "layer_name": "盤整／轉折",
- "active": [
-  "pullback"
- ],
- "risk": true,
- "stab_ok": true,
+ "generated_at": "2026-12-08 15:51",
+ "data_date": "2026-12-08",
+ "layer": 5,
+ "layer_name": "強空頭",
+ "active": [],
+ "risk": false,
+ "stab_ok": false,
  "hits": {
   "pullback": [],
   "flag": [],
@@ -15,25 +13,25 @@
   "dry": []
  },
  "watch": {
-  "pullback": [],
-  "flag": [
+  "pullback": [
    {
-    "code": "8112",
-    "name": "至上",
-    "suffix": ".TW",
-    "industry": "電子通路業",
-    "market": "上市",
-    "close": 78.8,
-    "chase": 82.0,
-    "stop1": 74.5,
-    "target": 88.9,
-    "key": 82.0,
-    "days": 8,
-    "turnover": 428606634,
-    "score": 11.0,
-    "prev": 80.2
+    "code": "3293",
+    "name": "鈊象",
+    "suffix": ".TWO",
+    "industry": "文化創意業",
+    "market": "上櫃",
+    "close": 817.0,
+    "chase": 850.0,
+    "stop1": 787.0,
+    "target": 920.0,
+    "key": 831.0,
+    "days": 4,
+    "turnover": 1361429595,
+    "score": 17.5,
+    "prev": 802.0
    }
-  ]
+  ],
+  "flag": []
  },
  "absorb": []
 }
