@@ -6213,6 +6213,29 @@
    "rn": 0.2923497267759563,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-09",
+   "sess": "1",
+   "t": 2300,
+   "ts": "2026-12-08T23:05+08:00",
+   "name": "低檔放量不跌 38,640@23:05",
+   "tier": "滯漲",
+   "dir": "long",
+   "level": 38640.0,
+   "ext": 38640.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38747.0,
+   "stop": 38640.0,
+   "stop2": 38640.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
