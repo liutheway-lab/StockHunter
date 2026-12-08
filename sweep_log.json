@@ -6035,16 +6035,16 @@
    "ext": 38975.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 39067.0,
    "stop": 38975.0,
    "stop2": 38975.0,
-   "bars": 11,
+   "bars": 12,
    "rf": 0.8695652173913043,
    "rn": 0.8695652173913043,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   }
  ],
  "meta": {
