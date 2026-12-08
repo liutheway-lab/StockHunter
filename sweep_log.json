@@ -6144,6 +6144,29 @@
    "ratio": 26.1,
    "status": "wait",
    "result": null
+  },
+  {
+   "day": "2026-12-09",
+   "sess": "1",
+   "t": 2215,
+   "ts": "2026-12-08T22:20+08:00",
+   "name": "低檔放量不跌 38,838@22:20",
+   "tier": "滯漲",
+   "dir": "long",
+   "level": 38838.0,
+   "ext": 38838.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38942.0,
+   "stop": 38838.0,
+   "stop2": 38838.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
