@@ -5608,8 +5608,8 @@
    "ext": 41564.0,
    "trend": "順勢",
    "ratio": 12.2,
-   "status": "wait",
-   "result": null
+   "status": "done",
+   "result": "中斷"
   },
   {
    "day": "2026-12-03",
@@ -5822,8 +5822,8 @@
    "ext": 42440.0,
    "trend": "逆勢",
    "ratio": 22.0,
-   "status": "wait",
-   "result": null
+   "status": "done",
+   "result": "中斷"
   },
   {
    "day": "2026-12-04",
@@ -6012,14 +6012,37 @@
    "ext": 40368.0,
    "trend": "逆勢",
    "ratio": 1.0,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 40551.0,
    "stop": 40368.0,
    "stop2": 40414.0,
    "bars": 4,
    "rf": 2.1748633879781423,
    "rn": 2.9051094890510947,
+   "sf": false,
+   "sn": false
+  },
+  {
+   "day": "2026-12-09",
+   "sess": "1",
+   "t": 1655,
+   "ts": "2026-12-08T17:00+08:00",
+   "name": "低點墊高 38,975",
+   "tier": "轉折",
+   "dir": "long",
+   "level": 38975.0,
+   "ext": 38975.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 39067.0,
+   "stop": 38975.0,
+   "stop2": 38975.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
    "sf": false,
    "sn": false
   }
