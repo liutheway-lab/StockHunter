@@ -6060,6 +6060,29 @@
    "ratio": 1.8,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-09",
+   "sess": "1",
+   "t": 1830,
+   "ts": "2026-12-08T18:35+08:00",
+   "name": "高點降低 39,147",
+   "tier": "轉折",
+   "dir": "short",
+   "level": 39147.0,
+   "ext": 39147.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38931.0,
+   "stop": 39147.0,
+   "stop2": 39147.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
