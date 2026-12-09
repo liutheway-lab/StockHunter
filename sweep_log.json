@@ -6399,11 +6399,11 @@
    "entry": 38641.0,
    "stop": 38561.0,
    "stop2": 38638.0,
-   "bars": 0,
-   "rf": 0.0,
+   "bars": 1,
+   "rf": 0.1625,
    "rn": 0.0,
    "sf": false,
-   "sn": false
+   "sn": true
   }
  ],
  "meta": {
