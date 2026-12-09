@@ -6580,6 +6580,29 @@
    "ratio": 5.2,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-10",
+   "sess": "1",
+   "t": 2255,
+   "ts": "2026-12-09T23:00+08:00",
+   "name": "高檔放量滯漲 39,550@23:00",
+   "tier": "滯漲",
+   "dir": "short",
+   "level": 39550.0,
+   "ext": 39550.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 39354.0,
+   "stop": 39550.0,
+   "stop2": 39550.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
