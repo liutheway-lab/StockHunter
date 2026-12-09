@@ -6319,6 +6319,21 @@
    "ratio": 8.8,
    "status": "wait",
    "result": null
+  },
+  {
+   "day": "2026-12-09",
+   "sess": "0",
+   "t": 1100,
+   "ts": "2026-12-09T11:05+08:00",
+   "name": "本盤高 38,957@08:50",
+   "tier": "大",
+   "dir": "short",
+   "level": 38957.0,
+   "ext": 38981.0,
+   "trend": "順勢",
+   "ratio": 8.8,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
