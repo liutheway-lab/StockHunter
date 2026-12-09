@@ -6404,6 +6404,29 @@
    "rn": 0.0,
    "sf": false,
    "sn": true
+  },
+  {
+   "day": "2026-12-10",
+   "sess": "1",
+   "t": 1720,
+   "ts": "2026-12-09T17:25+08:00",
+   "name": "二次下殺量縮 38,561@17:00",
+   "tier": "二攻",
+   "dir": "long",
+   "level": 38561.0,
+   "ext": 38536.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38579.0,
+   "stop": 38536.0,
+   "stop2": 38536.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
