@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-08 15:51",
- "data_date": "2026-12-08",
+ "generated_at": "2026-12-09 15:51",
+ "data_date": "2026-12-09",
  "layer": 5,
  "layer_name": "強空頭",
  "active": [],
@@ -10,27 +10,29 @@
   "pullback": [],
   "flag": [],
   "breakout": [],
-  "dry": []
- },
- "watch": {
-  "pullback": [
+  "dry": [
    {
     "code": "3293",
     "name": "鈊象",
     "suffix": ".TWO",
     "industry": "文化創意業",
     "market": "上櫃",
-    "close": 817.0,
-    "chase": 850.0,
+    "close": 818.0,
+    "key": 833.0,
     "stop1": 787.0,
-    "target": 920.0,
-    "key": 831.0,
-    "days": 4,
-    "turnover": 1361429595,
-    "score": 17.5,
-    "prev": 802.0
+    "target": 833.0,
+    "turnover": 1402635634,
+    "score": 35.7,
+    "broke": false,
+    "vl_low": 785.0,
+    "vl_date": "10/01",
+    "vl_vol": 5239,
+    "vl_side": "撐"
    }
-  ],
+  ]
+ },
+ "watch": {
+  "pullback": [],
   "flag": []
  },
  "absorb": []
