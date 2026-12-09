@@ -6302,8 +6302,16 @@
    "ext": 38281.0,
    "trend": "逆勢",
    "ratio": 8.8,
-   "status": "wait",
-   "result": null
+   "status": "track",
+   "result": null,
+   "entry": 38420.0,
+   "stop": 38281.0,
+   "stop2": 38307.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   },
   {
    "day": "2026-12-09",
@@ -6317,8 +6325,16 @@
    "ext": 38981.0,
    "trend": "順勢",
    "ratio": 8.8,
-   "status": "wait",
-   "result": null
+   "status": "track",
+   "result": null,
+   "entry": 38420.0,
+   "stop": 38981.0,
+   "stop2": 38427.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   },
   {
    "day": "2026-12-09",
@@ -6332,8 +6348,16 @@
    "ext": 38981.0,
    "trend": "順勢",
    "ratio": 8.8,
-   "status": "wait",
-   "result": null
+   "status": "track",
+   "result": null,
+   "entry": 38420.0,
+   "stop": 38981.0,
+   "stop2": 38427.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   },
   {
    "day": "2026-12-09",
@@ -6352,9 +6376,9 @@
    "entry": 38372.0,
    "stop": 38981.0,
    "stop2": 38981.0,
-   "bars": 1,
-   "rf": 0.09688013136288999,
-   "rn": 0.09688013136288999,
+   "bars": 2,
+   "rf": 0.10673234811165845,
+   "rn": 0.10673234811165845,
    "sf": false,
    "sn": false
   }
