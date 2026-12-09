@@ -6289,6 +6289,21 @@
    "ratio": null,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-09",
+   "sess": "0",
+   "t": 1100,
+   "ts": "2026-12-09T11:05+08:00",
+   "name": "上個交易日低 38,326@22:40",
+   "tier": "大",
+   "dir": "long",
+   "level": 38326.0,
+   "ext": 38281.0,
+   "trend": "逆勢",
+   "ratio": 8.8,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
