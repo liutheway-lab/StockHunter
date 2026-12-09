@@ -6463,16 +6463,16 @@
    "ext": 38722.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 38644.0,
    "stop": 38722.0,
    "stop2": 38722.0,
-   "bars": 18,
+   "bars": 19,
    "rf": 1.5,
    "rn": 1.5,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   }
  ],
  "meta": {
