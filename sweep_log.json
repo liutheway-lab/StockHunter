@@ -6687,6 +6687,29 @@
    "rn": 0.4878048780487805,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-10",
+   "sess": "0",
+   "t": 1125,
+   "ts": "2026-12-10T11:30+08:00",
+   "name": "低點墊高 38,938",
+   "tier": "轉折",
+   "dir": "long",
+   "level": 38938.0,
+   "ext": 38938.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 39204.0,
+   "stop": 38938.0,
+   "stop2": 38938.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
