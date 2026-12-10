@@ -6886,6 +6886,29 @@
    "rn": 0.0,
    "sf": false,
    "sn": false
+  },
+  {
+   "day": "2026-12-11",
+   "sess": "1",
+   "t": 2315,
+   "ts": "2026-12-10T23:20+08:00",
+   "name": "創新低追空 38,615@16:55",
+   "tier": "破",
+   "dir": "short",
+   "level": 38615.0,
+   "ext": 39339.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38532.0,
+   "stop": 39339.0,
+   "stop2": 38907.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
