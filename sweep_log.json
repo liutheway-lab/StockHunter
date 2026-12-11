@@ -6993,6 +6993,21 @@
    "ratio": 1.2,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-14",
+   "sess": "1",
+   "t": 2320,
+   "ts": "2026-12-11T23:25+08:00",
+   "name": "本盤高 37,036@20:00",
+   "tier": "大",
+   "dir": "short",
+   "level": 37036.0,
+   "ext": 37057.0,
+   "trend": "順勢",
+   "ratio": 1.8,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
