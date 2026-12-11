@@ -1,14 +1,11 @@
 {
- "generated_at": "2026-12-10 15:51",
- "data_date": "2026-12-10",
- "layer": 4,
- "layer_name": "空頭",
- "active": [
-  "breakout",
-  "dry"
- ],
+ "generated_at": "2026-12-11 15:51",
+ "data_date": "2026-12-11",
+ "layer": 5,
+ "layer_name": "強空頭",
+ "active": [],
  "risk": false,
- "stab_ok": true,
+ "stab_ok": false,
  "hits": {
   "pullback": [],
   "flag": [],
@@ -17,56 +14,7 @@
  },
  "watch": {
   "pullback": [],
-  "flag": [
-   {
-    "code": "2603",
-    "name": "長榮",
-    "suffix": ".TW",
-    "industry": "航運業",
-    "market": "上市",
-    "close": 259.5,
-    "chase": 271.0,
-    "stop1": 256.0,
-    "target": 297.0,
-    "key": 271.0,
-    "days": 4,
-    "turnover": 4924820804,
-    "score": 38.6,
-    "prev": 263.0
-   },
-   {
-    "code": "9933",
-    "name": "中鼎",
-    "suffix": ".TW",
-    "industry": "其他業",
-    "market": "上市",
-    "close": 62.5,
-    "chase": 65.0,
-    "stop1": 58.5,
-    "target": 80.4,
-    "key": 64.2,
-    "days": 4,
-    "turnover": 1214196547,
-    "score": 31.6,
-    "prev": 60.6
-   },
-   {
-    "code": "8070",
-    "name": "長華*",
-    "suffix": ".TW",
-    "industry": "電子通路業",
-    "market": "上市",
-    "close": 47.55,
-    "chase": 49.5,
-    "stop1": 44.8,
-    "target": 54.7,
-    "key": 48.1,
-    "days": 4,
-    "turnover": 104865871,
-    "score": 21.3,
-    "prev": 46.55
-   }
-  ]
+  "flag": []
  },
  "absorb": []
 }
