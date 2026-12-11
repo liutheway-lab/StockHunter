@@ -6991,8 +6991,8 @@
    "ext": 36948.0,
    "trend": "順勢",
    "ratio": 1.2,
-   "status": "wait",
-   "result": null
+   "status": "done",
+   "result": "失敗"
   }
  ],
  "meta": {
