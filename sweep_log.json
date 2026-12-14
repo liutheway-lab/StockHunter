@@ -7038,6 +7038,29 @@
    "ratio": null,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-15",
+   "sess": "1",
+   "t": 2220,
+   "ts": "2026-12-14T22:25+08:00",
+   "name": "二次上攻量縮 37,360@21:55",
+   "tier": "二攻",
+   "dir": "short",
+   "level": 37360.0,
+   "ext": 37385.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 37324.0,
+   "stop": 37385.0,
+   "stop2": 37385.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
