@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-11 15:51",
- "data_date": "2026-12-11",
+ "generated_at": "2026-12-14 15:51",
+ "data_date": "2026-12-14",
  "layer": 5,
  "layer_name": "強空頭",
  "active": [],
@@ -10,10 +10,64 @@
   "pullback": [],
   "flag": [],
   "breakout": [],
-  "dry": []
+  "dry": [
+   {
+    "code": "2352",
+    "name": "佳世達",
+    "suffix": ".TW",
+    "industry": "電腦及週邊設備業",
+    "market": "上市",
+    "close": 24.9,
+    "key": 27.4,
+    "stop1": 24.85,
+    "target": 27.4,
+    "turnover": 131516224,
+    "score": 75.8,
+    "broke": false,
+    "vl_low": 32.79999923706055,
+    "vl_date": "10/29",
+    "vl_vol": 87290,
+    "vl_side": "壓"
+   },
+   {
+    "code": "2634",
+    "name": "漢翔",
+    "suffix": ".TW",
+    "industry": "航運業",
+    "market": "上市",
+    "close": 52.0,
+    "key": 53.4,
+    "stop1": 47.3,
+    "target": 53.4,
+    "turnover": 275058965,
+    "score": 51.8,
+    "broke": false,
+    "vl_low": 67.9000015258789,
+    "vl_date": "09/08",
+    "vl_vol": 20074,
+    "vl_side": "壓"
+   }
+  ]
  },
  "watch": {
-  "pullback": [],
+  "pullback": [
+   {
+    "code": "1476",
+    "name": "儒鴻",
+    "suffix": ".TW",
+    "industry": "紡織纖維",
+    "market": "上市",
+    "close": 393.5,
+    "chase": 409.5,
+    "stop1": 384.5,
+    "target": 475.0,
+    "key": 401.5,
+    "days": 4,
+    "turnover": 1018402741,
+    "score": 52.2,
+    "prev": 394.0
+   }
+  ],
   "flag": []
  },
  "absorb": []
