@@ -7008,6 +7008,21 @@
    "ratio": 1.8,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-14",
+   "sess": "0",
+   "t": 845,
+   "ts": "2026-12-14T08:50+08:00",
+   "name": "今日全天高 37,499@00:00",
+   "tier": "大",
+   "dir": "short",
+   "level": 37499.0,
+   "ext": 37626.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "wait",
+   "result": null
   }
  ],
  "meta": {
