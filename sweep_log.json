@@ -7076,6 +7076,29 @@
    "ratio": 3.7,
    "status": "done",
    "result": "失敗"
+  },
+  {
+   "day": "2026-12-15",
+   "sess": "1",
+   "t": 2350,
+   "ts": "2026-12-14T23:55+08:00",
+   "name": "高點降低 37,616",
+   "tier": "轉折",
+   "dir": "short",
+   "level": 37616.0,
+   "ext": 37616.0,
+   "trend": "逆勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 37406.0,
+   "stop": 37616.0,
+   "stop2": 37616.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
