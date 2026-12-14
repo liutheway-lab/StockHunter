@@ -7051,16 +7051,16 @@
    "ext": 37385.0,
    "trend": "逆勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 37324.0,
    "stop": 37385.0,
    "stop2": 37385.0,
-   "bars": 1,
+   "bars": 2,
    "rf": 2.360655737704918,
    "rn": 2.360655737704918,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   }
  ],
  "meta": {
