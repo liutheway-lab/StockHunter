@@ -7357,16 +7357,16 @@
    "ext": 36401.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 36146.0,
    "stop": 36401.0,
    "stop2": 36401.0,
-   "bars": 0,
+   "bars": 1,
    "rf": 0.0,
    "rn": 0.0,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   },
   {
    "day": "2026-12-16",
@@ -7385,9 +7385,9 @@
    "entry": 36146.0,
    "stop": 36064.0,
    "stop2": 36064.0,
-   "bars": 0,
-   "rf": 0.0,
-   "rn": 0.0,
+   "bars": 1,
+   "rf": 3.682926829268293,
+   "rn": 3.682926829268293,
    "sf": false,
    "sn": false
   }
