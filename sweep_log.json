@@ -7311,16 +7311,16 @@
    "ext": 36016.0,
    "trend": "順勢",
    "ratio": null,
-   "status": "track",
-   "result": null,
+   "status": "done",
+   "result": "完成",
    "entry": 35975.0,
    "stop": 36016.0,
    "stop2": 36016.0,
-   "bars": 5,
+   "bars": 6,
    "rf": 1.5609756097560976,
    "rn": 1.5609756097560976,
-   "sf": false,
-   "sn": false
+   "sf": true,
+   "sn": true
   }
  ],
  "meta": {
