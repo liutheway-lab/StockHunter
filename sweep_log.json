@@ -7518,8 +7518,16 @@
    "ext": 35781.0,
    "trend": "順勢",
    "ratio": 1.4,
-   "status": "wait",
-   "result": null
+   "status": "track",
+   "result": null,
+   "entry": 35493.0,
+   "stop": 35781.0,
+   "stop2": 35659.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false
   }
  ],
  "meta": {
