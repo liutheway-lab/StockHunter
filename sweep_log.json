@@ -7523,11 +7523,11 @@
    "entry": 35493.0,
    "stop": 35781.0,
    "stop2": 35659.0,
-   "bars": 1,
+   "bars": 2,
    "rf": 0.0,
    "rn": 0.0,
    "sf": false,
-   "sn": false
+   "sn": true
   }
  ],
  "meta": {
