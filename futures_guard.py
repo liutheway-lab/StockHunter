@@ -279,6 +279,27 @@ def pick_near(qs, now):
     return best[1] if best else max(cands, key=lambda x: _num(x.get("CTotalVolume")) or 0)
 
 
+_MIS = {"s": None}
+_MIS_HEAD = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+             "Accept": "application/json, text/plain, */*", "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+             "Content-Type": "application/json;charset=UTF-8", "Origin": "https://mis.taifex.com.tw",
+             "Referer": "https://mis.taifex.com.tw/futures/"}
+
+
+def _mis_session():
+    """像瀏覽器一樣：完整標頭、先逛一次首頁拿 cookie、重複使用同一個連線（以前只送 'Mozilla/5.0'，容易被當成機器人）"""
+    s = _MIS["s"]
+    if s is None:
+        s = requests.Session()
+        s.headers.update(_MIS_HEAD)
+        try:
+            s.get("https://mis.taifex.com.tw/futures/", timeout=10, headers={"Accept": "text/html,application/xhtml+xml,*/*"})
+        except Exception:
+            pass
+        _MIS["s"] = s
+    return s
+
+
 def quote(now=None):
     """近月台指期最新價。日盤、夜盤各用自己的行情；沒開盤回 None"""
     now = now or datetime.now(TZ)
@@ -287,11 +308,14 @@ def quote(now=None):
         return None
     body = {"MarketType": mt, "SymbolType": "F", "KindID": "1", "CID": "TXF",
             "ExpireMonth": "", "RowSize": "全部", "PageNo": "", "SortColumn": "", "AscDesc": "A"}
-    r = requests.post(MIS_URL, json=body, timeout=15,
-                      headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/json;charset=UTF-8",
-                               "Origin": "https://mis.taifex.com.tw", "Referer": "https://mis.taifex.com.tw/futures/"})
-    r.raise_for_status()
-    j = r.json()
+    s = _mis_session()
+    try:
+        r = s.post(MIS_URL, json=body, timeout=15)
+        r.raise_for_status()
+        j = r.json()
+    except Exception:
+        _MIS["s"] = None                                  # 出錯就丟掉這個連線（含 cookie），下次重新建一個
+        raise
     if str(j.get("RtCode")) != "0":
         raise ValueError(f"期交所回應異常：{j.get('RtMsg')}")
     q = pick_near((j.get("RtData") or {}).get("QuoteList") or [], now)
@@ -957,17 +981,28 @@ def check_once(send, sent, now=None):
 
 def loop(send):
     """send(text)：私訊管理者"""
-    sent, errs = {}, 0
+    sent, errs, since, told = {}, 0, None, False
     while True:
         try:
             check_once(send, sent)
-            errs = 0
-        except Exception as e:
-            errs += 1
-            print("期貨監控錯誤：", repr(e)[:160], flush=True)
-            if errs == 10:                                   # 連續 10 次抓不到（約 3 分鐘）：告訴你，監控可能失效
+            if told:
                 try:
-                    send("⚠️ 期貨報價連續抓不到\n風控提醒可能失效\n請自己盯一下部位")
+                    send("✅ 期貨報價已恢復\n風控提醒恢復正常")
                 except Exception:
                     pass
+            errs, since, told = 0, None, False
+        except Exception as e:
+            errs += 1
+            since = since or time.time()
+            print("期貨監控錯誤：", repr(e)[:160], flush=True)
+            if not told and time.time() - since >= 180:           # 連續抓不到超過 3 分鐘：告訴你一次，監控可能失效
+                told = True
+                m = re.search(r"\b([45]\d\d)\b", str(e))
+                why = f"HTTP {m.group(1)}" if m else type(e).__name__
+                try:
+                    send(f"⚠️ 期貨報價連續抓不到\n原因 {why[:24]}\n風控提醒可能失效\n請自己盯一下部位")
+                except Exception:
+                    pass
+            if re.search(r"\b(403|429|52\d)\b", str(e)):          # 被期交所擋：越等越久（20 秒起，最久 5 分鐘），不要一直敲
+                time.sleep(min(300, cfg.FUT_POLL_SEC * 2 ** min(errs, 4)))
         time.sleep(cfg.FUT_POLL_SEC)
