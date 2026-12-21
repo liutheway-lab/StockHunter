@@ -5,3 +5,4 @@ lxml
 matplotlib
 streamlit
 plotly
+curl_cffi
