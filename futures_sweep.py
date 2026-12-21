@@ -512,6 +512,7 @@ class Ict:
         self.setups = []                  # 進行中：stage = swept（等 MSS＋FVG）／armed（等回到進場價）
         self.live = []                    # 已經發出去的單：盯出場價、目標價
         self.used = set()                 # 已經用掉的流動性（價位類）
+        self.charts = []                  # 發出訊號時順便存下來的圖資料，Runner 會取走去畫圖、傳 Telegram
 
     # ── 資料進來 ──
     def _bar(self, i):
@@ -656,7 +657,7 @@ class Ict:
         for j in range(k - 2, max(self.base, ext_idx - 3) - 1, -1):
             b = self._bar(j)
             if (d == "long" and b["c"] < b["o"]) or (d == "short" and b["c"] > b["o"]):
-                return b["l"], b["h"]
+                return b["l"], b["h"], j
         return None
 
     # ── 每根 5分K ──
@@ -750,6 +751,11 @@ class Ict:
         buf, rr = _cfg("FUT_ICT_STOP_BUF", 5), _cfg("FUT_ICT_RR", 3.0)
         entry = (hi if long else lo) if _cfg("FUT_ICT_ENTRY", "top") == "top" else (lo + hi) / 2
         stop = s["ext"] - buf if long else s["ext"] + buf
+        ob0 = self._ob(d, s["ext_idx"], k)
+        if _cfg("FUT_ICT_STOP", "sweep") == "ob" and ob0:      # 停損改放 OB 外面（比掃蕩外面近）；沒有 OB 就維持掃蕩外面
+            ob_stop = ob0[0] - buf if long else ob0[1] + buf
+            if (ob_stop < entry) if long else (ob_stop > entry):
+                stop = max(ob_stop, stop) if long else min(ob_stop, stop)
         risk = abs(entry - stop)
         if risk < _cfg("FUT_ICT_RISK_MIN", 15) or risk > _cfg("FUT_ICT_RISK_MAX", 200):
             return False
@@ -758,7 +764,7 @@ class Ict:
             if (b["l"] <= entry) if long else (b["h"] >= entry):
                 return False
         ob = self._ob(d, s["ext_idx"], k)
-        s.update(stage="armed", armed_idx=i, fvg=(lo, hi), entry=entry, stop=stop, risk=risk, ob=ob,
+        s.update(stage="armed", armed_idx=i, fvg=(lo, hi), fvg_idx=k - 2, entry=entry, stop=stop, risk=risk, ob=ob,
                  target=entry + rr * risk if long else entry - rr * risk, rr=rr)
         return True
 
@@ -813,6 +819,11 @@ class Ict:
             fake = dict(bar, c=s["entry"])
             j.opened(item, fake, None)
             j.confirmed(item, fake)
+        if _cfg("FUT_ICT_CHART", True):
+            w0 = max(self.base, s["ext_idx"] - _cfg("FUT_ICT_CHART_PRE", 20))        # 從掃蕩前 20 根畫到現在
+            self.charts.append({"setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
+                                "title": f"ICT {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
+            del self.charts[:-3]
         self.live.append({"dir": d, "entry": s["entry"], "stop": s["stop"], "target": s["target"], "rr": s["rr"], "age": 0})
         return L
 
@@ -855,6 +866,80 @@ class Ict:
             else:
                 L += [f"{'掃低' if long else '掃高'}後等 MSS", f"　要{'站上' if long else '跌破'} {f0(s['ref'])}"]
         return L
+
+
+
+def ict_png(ch):
+    """把一張 ICT 訊號畫成圖（5 分K＋被掃價位＋MSS＋FVG＋OB＋進場／出場價／目標價），回傳 PNG 的 bytes"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+    plt.rcParams["font.sans-serif"] = ["Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK SC", "Microsoft JhengHei", "PingFang TC", "Arial Unicode MS", "DejaVu Sans"]
+    plt.rcParams["axes.unicode_minus"] = False
+    s, bars, w0 = ch["setup"], ch["bars"], ch["start"]
+    long = s["dir"] == "long"
+    UP, DN = "#e04a4a", "#2e9e4f"                              # 台股習慣：紅漲綠跌
+    n = len(bars)
+    x_end = n + 5                                              # 右邊留空間放進場／出場價／目標價標籤
+    fig, ax = plt.subplots(figsize=(9, 6), dpi=110)
+    for i, b in enumerate(bars):
+        c = UP if b["c"] >= b["o"] else DN
+        ax.plot([i, i], [b["l"], b["h"]], color=c, lw=1)
+        ax.add_patch(Rectangle((i - 0.32, min(b["o"], b["c"])), 0.64, max(abs(b["c"] - b["o"]), 0.5), color=c))
+    rel = lambda idx: idx - w0
+    # FVG／OB 色塊（從形成的那根往右延伸到畫面右側）
+    f0_, f1_ = s["fvg"]
+    ax.add_patch(Rectangle((rel(s["fvg_idx"]) - 0.4, f0_), n - rel(s["fvg_idx"]) + 0.4, f1_ - f0_, color="#4dabf7", alpha=0.25, lw=0))
+    ax.text(rel(s["fvg_idx"]) + 0.2, (f0_ + f1_) / 2, "FVG", color="#1971c2", fontsize=9, va="center", fontweight="bold")
+    if s.get("ob"):
+        ox = rel(s["ob"][2])
+        ax.add_patch(Rectangle((ox - 0.4, s["ob"][0]), n - ox + 0.4, s["ob"][1] - s["ob"][0], color="#ffa94d", alpha=0.2, lw=0))
+        ax.text(ox - 0.3, s["ob"][1], "OB", color="#e8590c", fontsize=9, va="bottom", fontweight="bold")
+    # 被掃的價位、MSS 線
+    ax.axhline(s["pool"], color="#868e96", ls="--", lw=1)
+    ax.text(0.2, s["pool"], f" 被掃 {s['label']} {f0(s['pool'])}", color="#495057", fontsize=8, va="top" if long else "bottom", bbox=dict(fc="white", ec="none", alpha=0.7, pad=1))
+    mi = rel(s["sweep_idx"])
+    ax.plot([max(rel(s["sweep_idx"]) - 12, 0), x_end - 7], [s["ref"], s["ref"]], color="#845ef7", ls=":", lw=1.2)
+    ax.text(max(rel(s["sweep_idx"]) - 12, 0) + 0.2, s["ref"], f" MSS {f0(s['ref'])}", color="#6741d9", fontsize=8, va="bottom" if long else "top")
+    ei = rel(s["ext_idx"])
+    ax.annotate(f"掃蕩 {f0(s['ext'])}", (ei, s["ext"]), xytext=(ei, s["ext"] + (-1 if long else 1) * (abs(s["entry"] - s["stop"]) * 0.12)),
+                ha="center", va="top" if long else "bottom", fontsize=8, color="#1c7ed6", arrowprops=dict(arrowstyle="->", color="#1c7ed6"))
+    # 進場／出場價／目標價 與 風險／報酬區
+    e, st, tg = s["entry"], s["stop"], s["target"]
+    ax.add_patch(Rectangle((n - 0.5, min(e, st)), 5.5, abs(e - st), color="#c92a2a", alpha=0.10, lw=0))
+    ax.add_patch(Rectangle((n - 0.5, min(e, tg)), 5.5, abs(e - tg), color="#2b8a3e", alpha=0.10, lw=0))
+    for y, c, t in ((e, "#1c7ed6", "進場"), (st, "#c92a2a", "出場價"), (tg, "#2b8a3e", "目標價")):
+        ax.plot([n - 0.5, x_end], [y, y], color=c, lw=1.4)
+        ax.text(x_end + 0.2, y, f"{t} {f0(y)}", color=c, fontsize=9, va="center", fontweight="bold")
+    ax.set_xlim(-1, x_end + 11)
+    pad = abs(e - st) * 0.15
+    ax.set_ylim(min(min(b["l"] for b in bars), st, tg) - pad, max(max(b["h"] for b in bars), st, tg) + pad)
+    step = max(n // 8, 1)
+    ax.set_xticks(range(0, n, step))
+    ax.set_xticklabels([_hm(bars[i]["t"]) for i in range(0, n, step)], fontsize=8)
+    ax.tick_params(axis="y", labelsize=8)
+    ax.yaxis.tick_left()
+    ax.grid(alpha=0.2)
+    fig.suptitle(ch["title"] + f"　風險 {s['risk']:.0f} 點　1:{s['rr']:g}", fontsize=12, fontweight="bold")
+    fig.tight_layout()
+    import io as _io
+    buf = _io.BytesIO()
+    fig.savefig(buf, format="png")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def send_photo_owner(png, caption=""):
+    """傳圖片給管理者（TG_OWNER_ID）；沒設定就略過"""
+    tok, cid = os.getenv("TG_BOT_TOKEN", "").strip(), os.getenv("TG_OWNER_ID", "").strip()
+    if not tok or not cid:
+        return False
+    r = requests.post(f"https://api.telegram.org/bot{tok}/sendPhoto", data={"chat_id": cid, "caption": caption[:900]},
+                      files={"photo": ("ict.png", png, "image/png")}, timeout=40)
+    if not r.ok:
+        print("ICT 圖片傳送失敗：", r.status_code, r.text[:100], flush=True)
+    return r.ok
 
 
 
@@ -1365,9 +1450,10 @@ def card(lines):
 class Runner:
     """每次呼叫 step() 做一次：抓價、組 5 分K、判斷、通知。send(lines) 由外面決定怎麼傳"""
 
-    def __init__(self, send, quote=quote_full, seed=seed_levels, official=quote_official, seed_bars=seed_bars):
+    def __init__(self, send, quote=quote_full, seed=seed_levels, official=quote_official, seed_bars=seed_bars, photo=None):
         self.send, self.quote, self.seed, self.official = send, quote, seed, official
         self.seed_bars = seed_bars
+        self.photo = photo or send_photo_owner
         self._off_day = None                                    # 日盤剛收盤、還在等官方收盤價的交易日
         self.bb = BarBuilder()
         self.eng = Engine(load_levels())
@@ -1500,6 +1586,17 @@ class Runner:
             self._save(now)
             print("已補上個交易日：", self.eng.prev, flush=True)
 
+    def _charts(self):
+        """取走剛發出的 ICT 訊號圖資料，在背景畫圖、傳 Telegram（失敗只印 log，不影響文字提醒）"""
+        chs, self.eng.ict.charts = self.eng.ict.charts, []
+        for ch in chs:
+            def go(ch=ch):
+                try:
+                    self.photo(ict_png(ch), ch["title"])
+                except Exception as e:
+                    print("ICT 圖片失敗：", repr(e)[:120], flush=True)
+            threading.Thread(target=go, daemon=True).start()
+
     def step(self, now=None):
         """回傳這一次送出的提醒數（測試用）；沒開盤時回 -1"""
         now = now or datetime.now(TZ)
@@ -1563,6 +1660,7 @@ class Runner:
                 print("ICT 即時判斷失敗：", repr(e)[:100], flush=True)
         try:
             n += self._handle_events()
+            self._charts()
             n += self._hl_check(now, q)                         # 創本盤／夜盤新高、新低（其他資訊卡都已刪除）
         except Exception as e:
             print("持倉提醒失敗：", repr(e)[:100], flush=True)
