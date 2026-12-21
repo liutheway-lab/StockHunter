@@ -1170,8 +1170,23 @@ def _mis_session():
     """像瀏覽器一樣：完整的標頭、先逛一次首頁拿 cookie、之後重複使用同一個連線。以前只送 'Mozilla/5.0'，容易被期交所前面的防護層當成機器人（回 520／403）"""
     s = _MIS["s"]
     if s is None:
-        s = requests.Session()
-        s.headers.update(_MIS_HEAD)
+        s = None
+        if _cfg("FUT_CURL_CFFI", True):                   # 連線指紋也裝成 Chrome（python 內建的連線方式很容易被防護層認出來）；沒裝這個套件就用一般的
+            try:
+                from curl_cffi import requests as _cr
+                s = _cr.Session(impersonate="chrome")
+                s.headers.update({k: v for k, v in _MIS_HEAD.items() if k != "User-Agent"})
+                if not _MIS.get("told"):
+                    _MIS["told"] = True
+                    print("期交所報價：使用 Chrome 連線指紋（curl_cffi）", flush=True)
+            except Exception as e:
+                s = None
+                if not _MIS.get("told"):
+                    _MIS["told"] = True
+                    print("期交所報價：curl_cffi 不能用，改用一般連線：", repr(e)[:80], flush=True)
+        if s is None:
+            s = requests.Session()
+            s.headers.update(_MIS_HEAD)
         try:
             s.get("https://mis.taifex.com.tw/futures/", timeout=10, headers={"Accept": "text/html,application/xhtml+xml,*/*"})
         except Exception:
@@ -1191,6 +1206,10 @@ def quote_full(now=None, mt=None):
     s = _mis_session()
     try:
         r = s.post(G.MIS_URL, json=body, timeout=15)
+        if r.status_code >= 400:                           # 出錯時把對方回的線索寫進 Logs（誰回的、Ray ID、內容開頭），之後才查得出原因
+            h = r.headers
+            print(f"期交所報價失敗 HTTP {r.status_code}　server={h.get('server')}　cf-ray={h.get('cf-ray')}　"
+                  f"內容={str(r.text)[:60]!r}", flush=True)
         r.raise_for_status()
         j = r.json()
     except Exception:
