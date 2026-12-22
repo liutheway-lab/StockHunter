@@ -5,7 +5,7 @@ services:
     runtime: python
     plan: free
     region: singapore
-    buildCommand: pip install requests pandas numpy yfinance lxml
+    buildCommand: pip install requests pandas numpy yfinance lxml pillow curl_cffi
     startCommand: python bot_server.py
     healthCheckPath: /
     autoDeploy: true
