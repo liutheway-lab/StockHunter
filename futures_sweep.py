@@ -822,7 +822,7 @@ class Ict:
         if _cfg("FUT_ICT_CHART", True):
             w0 = max(self.base, s["ext_idx"] - _cfg("FUT_ICT_CHART_PRE", 20))        # 從掃蕩前 20 根畫到現在
             self.charts.append({"setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
-                                "title": f"ICT {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
+                                "day": self.b5[-1]["day"], "title": f"ICT {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
             del self.charts[:-3]
         self.live.append({"dir": d, "entry": s["entry"], "stop": s["stop"], "target": s["target"], "rr": s["rr"], "age": 0})
         return L
@@ -870,63 +870,83 @@ class Ict:
 
 
 def ict_png(ch):
-    """把一張 ICT 訊號畫成圖（5 分K＋被掃價位＋MSS＋FVG＋OB＋進場／出場價／目標價），回傳 PNG 的 bytes"""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
-    plt.rcParams["font.sans-serif"] = ["Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK SC", "Microsoft JhengHei", "PingFang TC", "Arial Unicode MS", "DejaVu Sans"]
-    plt.rcParams["axes.unicode_minus"] = False
+    """把一張 ICT 訊號畫成圖（5 分K＋被掃價位＋MSS＋FVG＋OB＋進場／出場價／目標價），回傳 PNG 的 bytes。
+    用 Pillow 畫（很輕、不用裝 matplotlib），文字全部用英文數字：Render 的主機沒有中文字型，中文會變成方框"""
+    from PIL import Image, ImageDraw, ImageFont
     s, bars, w0 = ch["setup"], ch["bars"], ch["start"]
     long = s["dir"] == "long"
-    UP, DN = "#e04a4a", "#2e9e4f"                              # 台股習慣：紅漲綠跌
-    n = len(bars)
-    x_end = n + 5                                              # 右邊留空間放進場／出場價／目標價標籤
-    fig, ax = plt.subplots(figsize=(9, 6), dpi=110)
-    for i, b in enumerate(bars):
-        c = UP if b["c"] >= b["o"] else DN
-        ax.plot([i, i], [b["l"], b["h"]], color=c, lw=1)
-        ax.add_patch(Rectangle((i - 0.32, min(b["o"], b["c"])), 0.64, max(abs(b["c"] - b["o"]), 0.5), color=c))
-    rel = lambda idx: idx - w0
-    # FVG／OB 色塊（從形成的那根往右延伸到畫面右側）
-    f0_, f1_ = s["fvg"]
-    ax.add_patch(Rectangle((rel(s["fvg_idx"]) - 0.4, f0_), n - rel(s["fvg_idx"]) + 0.4, f1_ - f0_, color="#4dabf7", alpha=0.25, lw=0))
-    ax.text(rel(s["fvg_idx"]) + 0.2, (f0_ + f1_) / 2, "FVG", color="#1971c2", fontsize=9, va="center", fontweight="bold")
-    if s.get("ob"):
-        ox = rel(s["ob"][2])
-        ax.add_patch(Rectangle((ox - 0.4, s["ob"][0]), n - ox + 0.4, s["ob"][1] - s["ob"][0], color="#ffa94d", alpha=0.2, lw=0))
-        ax.text(ox - 0.3, s["ob"][1], "OB", color="#e8590c", fontsize=9, va="bottom", fontweight="bold")
-    # 被掃的價位、MSS 線
-    ax.axhline(s["pool"], color="#868e96", ls="--", lw=1)
-    ax.text(0.2, s["pool"], f" 被掃 {s['label']} {f0(s['pool'])}", color="#495057", fontsize=8, va="top" if long else "bottom", bbox=dict(fc="white", ec="none", alpha=0.7, pad=1))
-    mi = rel(s["sweep_idx"])
-    ax.plot([max(rel(s["sweep_idx"]) - 12, 0), x_end - 7], [s["ref"], s["ref"]], color="#845ef7", ls=":", lw=1.2)
-    ax.text(max(rel(s["sweep_idx"]) - 12, 0) + 0.2, s["ref"], f" MSS {f0(s['ref'])}", color="#6741d9", fontsize=8, va="bottom" if long else "top")
-    ei = rel(s["ext_idx"])
-    ax.annotate(f"掃蕩 {f0(s['ext'])}", (ei, s["ext"]), xytext=(ei, s["ext"] + (-1 if long else 1) * (abs(s["entry"] - s["stop"]) * 0.12)),
-                ha="center", va="top" if long else "bottom", fontsize=8, color="#1c7ed6", arrowprops=dict(arrowstyle="->", color="#1c7ed6"))
-    # 進場／出場價／目標價 與 風險／報酬區
+    W, H, L, R, T, B = 1000, 680, 70, 215, 70, 50
+    try:
+        F1, F2, F3 = (ImageFont.load_default(size=n) for n in (17, 14, 20))
+    except TypeError:                                          # 很舊的 Pillow：只有小字型
+        F1 = F2 = F3 = ImageFont.load_default()
     e, st, tg = s["entry"], s["stop"], s["target"]
-    ax.add_patch(Rectangle((n - 0.5, min(e, st)), 5.5, abs(e - st), color="#c92a2a", alpha=0.10, lw=0))
-    ax.add_patch(Rectangle((n - 0.5, min(e, tg)), 5.5, abs(e - tg), color="#2b8a3e", alpha=0.10, lw=0))
-    for y, c, t in ((e, "#1c7ed6", "進場"), (st, "#c92a2a", "出場價"), (tg, "#2b8a3e", "目標價")):
-        ax.plot([n - 0.5, x_end], [y, y], color=c, lw=1.4)
-        ax.text(x_end + 0.2, y, f"{t} {f0(y)}", color=c, fontsize=9, va="center", fontweight="bold")
-    ax.set_xlim(-1, x_end + 11)
-    pad = abs(e - st) * 0.15
-    ax.set_ylim(min(min(b["l"] for b in bars), st, tg) - pad, max(max(b["h"] for b in bars), st, tg) + pad)
-    step = max(n // 8, 1)
-    ax.set_xticks(range(0, n, step))
-    ax.set_xticklabels([_hm(bars[i]["t"]) for i in range(0, n, step)], fontsize=8)
-    ax.tick_params(axis="y", labelsize=8)
-    ax.yaxis.tick_left()
-    ax.grid(alpha=0.2)
-    fig.suptitle(ch["title"] + f"　風險 {s['risk']:.0f} 點　1:{s['rr']:g}", fontsize=12, fontweight="bold")
-    fig.tight_layout()
-    import io as _io
-    buf = _io.BytesIO()
-    fig.savefig(buf, format="png")
-    plt.close(fig)
+    n = len(bars)
+    lo_ = min(min(b["l"] for b in bars), st, tg, s["fvg"][0])
+    hi_ = max(max(b["h"] for b in bars), st, tg, s["fvg"][1])
+    pad = max((hi_ - lo_) * 0.05, 1)
+    lo_, hi_ = lo_ - pad, hi_ + pad
+    slots = n + 6                                              # 右邊留 6 格放進場／出場價／目標價的區塊
+    X = lambda i: L + (i + 0.5) * (W - L - R) / slots
+    Y = lambda v: T + (hi_ - v) * (H - T - B) / (hi_ - lo_)
+    cw = (W - L - R) / slots
+    img = Image.new("RGBA", (W, H), "white")
+    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d, o = ImageDraw.Draw(img), ImageDraw.Draw(ov)
+    UP, DN = (224, 74, 74), (46, 158, 79)                      # 台股習慣：紅漲綠跌
+    for k in range(6):                                         # 橫向格線＋價格刻度
+        v = lo_ + (hi_ - lo_) * k / 5
+        d.line([(L, Y(v)), (W - R, Y(v))], fill=(230, 230, 230), width=1)
+        d.text((4, Y(v) - 8), f"{v:,.0f}", fill=(110, 110, 110), font=F2)
+    step = max(n // 7, 1)
+    for i in range(0, n, step):                                # 時間刻度
+        hm = _hm(bars[i]["t"])
+        d.text((X(i) - 18, H - B + 8), hm, fill=(110, 110, 110), font=F2)
+    rel = lambda idx: idx - w0
+    def dash(y, x0, x1, col, gap=7, wd=2):
+        x = x0
+        while x < x1:
+            d.line([(x, y), (min(x + gap, x1), y)], fill=col, width=wd)
+            x += gap * 2
+    # FVG、OB 色塊（只畫到現在這根）
+    fx0, fx1 = X(rel(s["fvg_idx"])) - cw / 2, X(n - 1) + cw / 2
+    o.rectangle([fx0, Y(s["fvg"][1]), fx1, Y(s["fvg"][0])], fill=(77, 171, 247, 80))
+    ox0 = X(rel(s["ob"][2])) - cw / 2 if s.get("ob") else 0
+    if s.get("ob"):
+        o.rectangle([ox0, Y(s["ob"][1]), fx1, Y(s["ob"][0])], fill=(255, 169, 77, 70))
+    # 被掃的價位、MSS 線
+    dash(Y(s["pool"]), L, W - R, (134, 142, 150))
+    d.text((L + 4, Y(s["pool"]) + (3 if long else -19)), f"swept {s['pool']:,.0f}", fill=(73, 80, 87), font=F2)
+    m0 = X(max(rel(s["sweep_idx"]) - 10, 0))
+    dash(Y(s["ref"]), m0, X(n - 1), (132, 94, 247), gap=3)
+    d.text((m0 + 2, Y(s["ref"]) + (-19 if long else 3)), f"MSS {s['ref']:,.0f}", fill=(103, 65, 217), font=F2)
+    # 進場／出場價／目標價 和 風險／報酬區
+    rx0, rx1 = X(n - 1) + cw / 2, W - R + 6
+    o.rectangle([rx0, min(Y(e), Y(st)), rx1, max(Y(e), Y(st))], fill=(201, 42, 42, 40))
+    o.rectangle([rx0, min(Y(e), Y(tg)), rx1, max(Y(e), Y(tg))], fill=(43, 138, 62, 40))
+    for v, col, name in ((e, (28, 126, 214), "ENTRY"), (st, (201, 42, 42), "STOP"), (tg, (43, 138, 62), "TARGET")):
+        d.line([(rx0, Y(v)), (rx1, Y(v))], fill=col, width=3)
+        d.text((rx1 + 6, Y(v) - 10), f"{name} {v:,.0f}", fill=col, font=F1)
+    img = Image.alpha_composite(img, ov)
+    d = ImageDraw.Draw(img)
+    # K 棒（畫在色塊上面，才看得到）
+    for i, b in enumerate(bars):
+        col = UP if b["c"] >= b["o"] else DN
+        d.line([(X(i), Y(b["h"])), (X(i), Y(b["l"]))], fill=col, width=1)
+        y0, y1 = sorted((Y(b["o"]), Y(b["c"])))
+        d.rectangle([X(i) - cw * 0.32, y0, X(i) + cw * 0.32, max(y1, y0 + 1)], fill=col)
+    # 掃蕩極點
+    ex, ey = X(rel(s["ext_idx"])), Y(s["ext"])
+    d.polygon([(ex, ey + (2 if long else -2)), (ex - 6, ey + (12 if long else -12)), (ex + 6, ey + (12 if long else -12))], fill=(28, 126, 214))
+    d.text((ex + 10, ey + (2 if long else -20)), f"sweep {s['ext']:,.0f}", fill=(28, 126, 214), font=F2)
+    d.text((fx1 - 34, Y(s["fvg"][1]) + 2), "FVG", fill=(25, 113, 194), font=F1)
+    if s.get("ob"):
+        d.text((ox0 + 3, Y(s["ob"][1]) - 18), "OB", fill=(232, 89, 12), font=F1)
+    d.rectangle([L, T, W - R, H - B], outline=(190, 190, 190), width=1)
+    ttl = f"ICT {'LONG' if long else 'SHORT'}   {ch.get('day', '')} {s.get('when', '')}   risk {s['risk']:.0f} pts   1:{s['rr']:g}"
+    d.text((L, 22), ttl, fill=(33, 37, 41), font=F3)
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -1611,9 +1631,16 @@ class Runner:
         for ch in chs:
             def go(ch=ch):
                 try:
-                    self.photo(ict_png(ch), ch["title"])
+                    r_ = self.photo(ict_png(ch), ch["title"])
+                    print("ICT 圖片已傳送" if r_ is not False else "ICT 圖片沒傳出去（TG_BOT_TOKEN／TG_OWNER_ID 沒設定，或 Telegram 拒絕）", flush=True)
+                    if r_ is False:
+                        self.send(["⚠️ ICT 圖片沒傳出去", "請看 Render Logs"])
                 except Exception as e:
                     print("ICT 圖片失敗：", repr(e)[:120], flush=True)
+                    try:
+                        self.send(["⚠️ ICT 圖片失敗", repr(e)[:20]])             # 讓你在 Telegram 就看得到，不用翻 Logs
+                    except Exception:
+                        pass
             threading.Thread(target=go, daemon=True).start()
 
     def step(self, now=None):
