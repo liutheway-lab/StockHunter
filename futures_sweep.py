@@ -2083,7 +2083,7 @@ class Runner:
             if self.blocked:
                 time.sleep(min(_cfg("FUT_BLOCK_MAX_SEC", 300), _cfg("FUT_BLOCK_SEC", 30) * 2 ** (self.blocked - 1)))     # 被擋：30、60、120、240、300 秒…
                 continue
-            time.sleep(min(10, 2 * self.errs + _cfg("FUT_SWEEP_POLL", 5)) if self.errs else (_cfg("FUT_SWEEP_POLL", 5) if r != -1 else 30))   # 抓不到時越等越久，不要一直敲期交所
+            time.sleep(max(_cfg("FUT_SWEEP_POLL", 5), min(60, 2 * self.errs + _cfg("FUT_SWEEP_POLL", 5))) if self.errs else (_cfg("FUT_SWEEP_POLL", 5) if r != -1 else 30))   # 抓不到時越等越久，不要一直敲期交所
 
 
 RUNNER = None
