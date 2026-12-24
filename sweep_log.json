@@ -7638,6 +7638,30 @@
    "sf": true,
    "sn": true,
    "maxbars": 48
+  },
+  {
+   "day": "2026-12-25",
+   "sess": "1",
+   "t": 1835,
+   "ts": "2026-12-24T18:36+08:00",
+   "name": "ICT 做多 掃 38,265",
+   "tier": "ICT",
+   "dir": "long",
+   "level": 38265.0,
+   "ext": 38203.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38240.0,
+   "stop": 38203.0,
+   "stop2": 38203.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false,
+   "maxbars": 48
   }
  ],
  "meta": {
