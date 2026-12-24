@@ -869,9 +869,28 @@ class Ict:
 
 
 
+def _need_pillow():
+    """Render 的安裝指令漏了 pillow 時的備案：第一次要畫圖才現場裝（約十秒），裝好就一直能用"""
+    try:
+        import PIL  # noqa: F401
+        return
+    except ImportError:
+        pass
+    import subprocess
+    import sys
+    print("沒有 Pillow，現場安裝…", flush=True)
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "pillow"], capture_output=True, text=True, timeout=180)
+    if r.returncode != 0:
+        print("現場安裝 Pillow 失敗：", (r.stderr or r.stdout)[-200:], flush=True)
+    import importlib
+    importlib.invalidate_caches()
+    import PIL  # noqa: F401  （還是沒有就丟 ImportError，由呼叫端通知）
+
+
 def ict_png(ch):
     """把一張 ICT 訊號畫成圖（5 分K＋被掃價位＋MSS＋FVG＋OB＋進場／出場價／目標價），回傳 PNG 的 bytes。
     用 Pillow 畫（很輕、不用裝 matplotlib），文字全部用英文數字：Render 的主機沒有中文字型，中文會變成方框"""
+    _need_pillow()
     from PIL import Image, ImageDraw, ImageFont
     s, bars, w0 = ch["setup"], ch["bars"], ch["start"]
     long = s["dir"] == "long"
@@ -1638,7 +1657,7 @@ class Runner:
                 except Exception as e:
                     print("ICT 圖片失敗：", repr(e)[:120], flush=True)
                     try:
-                        self.send(["⚠️ ICT 圖片失敗", repr(e)[:20]])             # 讓你在 Telegram 就看得到，不用翻 Logs
+                        self.send(["⚠️ ICT 圖片失敗", (f"缺套件 {e.name}"[:20] if isinstance(e, ImportError) and getattr(e, "name", None) else repr(e)[:20])])             # 讓你在 Telegram 就看得到，不用翻 Logs
                     except Exception:
                         pass
             threading.Thread(target=go, daemon=True).start()
