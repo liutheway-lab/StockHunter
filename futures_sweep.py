@@ -479,7 +479,7 @@ class Journal:
 #   ① 流動性掃蕩：價格刺破前面的 5 分轉折低（高）、或上個交易日／今日全天／開盤30分的低（高）
 #   ② MSS／CHoCH：掃完之後，5 分K 收盤站上（跌破）掃蕩前最近的一個短線高（低）＝結構轉變
 #   ③ 位移留下 FVG（公允價值缺口）；訂單塊（Order Block）＝推動前最後一根反向 K 棒，當作加分的重疊區
-#   ④ 價格回到 FVG 的邊緣（預設上緣）＝進場；出場價放掃蕩極點外面，目標價 1:FUT_ICT_RR
+#   ④ 價格回到 FVG 的邊緣（預設上緣）＝進場；出場價放掃蕩極點外面，目標價＝本盤最低（做多＝本盤最高）；不到 1:1 改用 1:FUT_ICT_RR
 # 三樣（掃蕩＋MSS＋FVG）到齊、而且價格回到進場價的那一刻才發一則；之後只再報「出場價到了」或「目標到了」
 def _sidx(bar):
     """這根 5 分K 是這個盤的第幾分鐘（日盤從 08:45、夜盤從 15:00 起算）"""
@@ -930,9 +930,28 @@ class Ict:
             if (b["l"] <= entry) if long else (b["h"] >= entry):
                 return False
         ob = self._ob(d, s["ext_idx"], k)
+        target, rr, tsrc = self._target(long, entry, risk, rr, i)
         s.update(stage="armed", armed_idx=i, fvg=(lo, hi), fvg_idx=k - 2, entry=entry, stop=stop, risk=risk, ob=ob,
-                 target=entry + rr * risk if long else entry - rr * risk, rr=rr)
+                 target=target, rr=rr, tsrc=tsrc)
         return True
+
+    def _target(self, long, entry, risk, rr, i):
+        """目標價＝本盤到目前為止的最高（做多）／最低（做空）。離進場不到 1:1（或根本沒超過進場價）才退回固定 1:rr。
+        回傳 (目標價, 幾R, 說明)"""
+        if _cfg("FUT_ICT_TARGET", "session") == "session":
+            b = self._bar(i)
+            key, j = (b["day"], b["sess"]), i
+            best = b["h"] if long else b["l"]
+            while j > self.base:
+                p = self._bar(j - 1)
+                if (p["day"], p["sess"]) != key:
+                    break
+                best = max(best, p["h"]) if long else min(best, p["l"])
+                j -= 1
+            gain = best - entry if long else entry - best
+            if gain >= risk:
+                return best, round(gain / risk, 1), "本盤最高" if long else "本盤最低"
+        return (entry + rr * risk if long else entry - rr * risk), rr, f"固定 1:{rr:g}"
 
     def on_tick(self, price, now):
         """每次抓到報價（約 5 秒）：看有沒有哪個設定的價格回到進場價（不用等 5分K 收盤，慢 5 分鐘就沒用了）"""
@@ -973,6 +992,7 @@ class Ict:
         L += [f"進場 {f0(s['entry'])}",
               f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
               f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
+              *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
               f"風險 {s['risk']:.0f} 點"]
         self._chart(s, _hm(bar["t"]), "預備", "SETUP")
         return L
@@ -1013,6 +1033,7 @@ class Ict:
         L += [f"進場 {f0(s['entry'])}@{when}",
               f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
               f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
+              *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
               f"風險 {s['risk']:.0f} 點"]
         if liq:
             L.append(f"{'上方高點' if long else '下方低點'} {_at(liq[0], liq[1])}")
@@ -1089,116 +1110,163 @@ def _need_pillow():
 
 def ict_png(ch):
     """把一張 ICT 訊號畫成圖（5 分K＋被掃價位＋MSS＋FVG＋OB＋進場／出場價／目標價），回傳 PNG 的 bytes。
+    深色看盤樣式：價位標籤放在右側價格軸上，圖框內不放任何字，才不會擋到。
     用 Pillow 畫（很輕、不用裝 matplotlib），文字全部用英文數字：Render 的主機沒有中文字型，中文會變成方框"""
     _need_pillow()
     from PIL import Image, ImageDraw, ImageFont
     s, bars, w0 = ch["setup"], ch["bars"], ch["start"]
     long = s["dir"] == "long"
-    L, R, T, B = 84, 285, 76, 54
-    W = max(1100, min(len(bars) * 9 + L + R, 1800))             # K 棒越多圖越寬（夜盤整段約 170 根）
-    H = 760
-    try:
-        F1, F2, F3 = (ImageFont.load_default(size=n) for n in (21, 18, 25))
-    except TypeError:                                          # 很舊的 Pillow：只有小字型
-        F1 = F2 = F3 = ImageFont.load_default()
+    K = 2                                                      # 先畫兩倍大再縮小，線條和字的邊緣才平滑
+    def font(px):
+        try:
+            return ImageFont.load_default(size=px * K)
+        except TypeError:                                      # 很舊的 Pillow：只有小字型
+            return ImageFont.load_default()
+    F_TAG, F_AXIS, F_HEAD, F_SUB = font(21), font(17), font(28), font(18)
+    BG, GRID, BORDER = (19, 23, 34), (33, 39, 54), (48, 55, 72)
+    TEXT, MUTED = (222, 225, 232), (125, 131, 147)
+    UP, DN = (242, 72, 84), (20, 166, 138)                     # 台股習慣：紅漲綠跌
+    RED, GREEN, BLUE, SKY = (214, 48, 64), (12, 138, 112), (46, 110, 230), (86, 190, 240)
+    ORANGE, PURPLE, GREY = (245, 160, 60), (170, 130, 255), (160, 166, 180)
+
     e, st, tg = s["entry"], s["stop"], s["target"]
+    blo, bhi = s["fvg"]
     n = len(bars)
-    lo_ = min(min(b["l"] for b in bars), st, tg, s["fvg"][0])
-    hi_ = max(max(b["h"] for b in bars), st, tg, s["fvg"][1])
-    pad = max((hi_ - lo_) * 0.05, 1)
+    side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
+    tags = [(st, RED, "STOP"), (s["ext"], (110, 80, 190), "SWEEP"), (bhi, BLUE, "FVG HIGH"), (blo, BLUE, "FVG LOW"), (tg, GREEN, "TARGET")]
+    if side == "ENTRY":
+        tags.append((e, BLUE, side))
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    AXIS = int(max(probe.textlength(f"{name}  {v:,.0f}", font=F_TAG) for v, _, name in tags) / K) + 40   # 右側價格軸寬度
+    L, T, B, ZONE = 14, 108, 40, 70
+    H = 820
+    W = max(1100, min(n * 9 + L + ZONE + AXIS, 1800))          # K 棒越多圖越寬（夜盤整段約 170 根）
+    PR = W - AXIS                                              # 圖框右緣
+    cw = (PR - L - ZONE) / n
+    lo_ = min(min(b["l"] for b in bars), st, tg, blo)
+    hi_ = max(max(b["h"] for b in bars), st, tg, bhi)
+    pad = max((hi_ - lo_) * 0.06, 1)
     lo_, hi_ = lo_ - pad, hi_ + pad
-    slots = n + 6                                              # 右邊留 6 格放進場／出場價／目標價的區塊
-    X = lambda i: L + (i + 0.5) * (W - L - R) / slots
+    X = lambda i: L + (i + 0.5) * cw
     Y = lambda v: T + (hi_ - v) * (H - T - B) / (hi_ - lo_)
-    cw = (W - L - R) / slots
-    img = Image.new("RGBA", (W, H), "white")
-    ov = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    d, o = ImageDraw.Draw(img), ImageDraw.Draw(ov)
-    UP, DN = (224, 74, 74), (46, 158, 79)                      # 台股習慣：紅漲綠跌
-    for k in range(6):                                         # 橫向格線＋價格刻度
-        v = lo_ + (hi_ - lo_) * k / 5
-        d.line([(L, Y(v)), (W - R, Y(v))], fill=(230, 230, 230), width=1)
-        d.text((4, Y(v) - 10), f"{v:,.0f}", fill=(110, 110, 110), font=F2)
-    step = max(n // 8, 1)
-    for i in range(0, n, step):                                # 時間刻度
-        hm = _hm(bars[i]["t"])
-        d.text((X(i) - 22, H - B + 8), hm, fill=(110, 110, 110), font=F2)
     rel = lambda idx: idx - w0
-    def dash(y, x0, x1, col, gap=7, wd=2):
+
+    img = Image.new("RGBA", (W * K, H * K), BG + (255,))
+    d = ImageDraw.Draw(img)
+    P = lambda *a: [v * K for v in a]
+    def line(x0, y0, x1, y1, col, wd=1):
+        d.line(P(x0, y0, x1, y1), fill=col, width=max(int(wd * K), 1))
+    def dash(y, x0, x1, col, on=7, off=6, wd=1.5):
         x = x0
         while x < x1:
-            d.line([(x, y), (min(x + gap, x1), y)], fill=col, width=wd)
-            x += gap * 2
-    # FVG、OB 色塊（只畫到現在這根）
-    fx0, fx1 = X(rel(s["fvg_idx"])) - cw / 2, X(n - 1) + cw / 2
-    o.rectangle([fx0, Y(s["fvg"][1]), fx1, Y(s["fvg"][0])], fill=(77, 171, 247, 80))
-    ox0 = X(rel(s["ob"][2])) - cw / 2 if s.get("ob") else 0
+            line(x, y, min(x + on, x1), y, col, wd)
+            x += on + off
+    def text(x, y, txt, col, f, bold=False):
+        d.text((x * K, y * K), txt, fill=col, font=f, stroke_width=1 if bold else 0, stroke_fill=col)
+    tw = lambda txt, f: d.textlength(txt, font=f) / K
+    def shade(x0, y0, x1, y1, col, alpha, edge=0):
+        ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(ov).rectangle(P(x0, min(y0, y1), x1, max(y0, y1)), fill=col + (alpha,),
+                                     outline=col + (edge,) if edge else None, width=K)
+        img.alpha_composite(ov)
+
+    step_y = (hi_ - lo_) / 6                                   # 價格格線
+    unit = next(u for u in (10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000) if u >= step_y or u == 5000)
+    grid = [v for v in range(int(lo_ // unit + 1) * unit, int(hi_) + 1, unit)]
+    for v in grid:
+        line(L, Y(v), PR, Y(v), GRID)
+    step = max(n // 8, 1)
+    for i in range(0, n, step):                                # 時間刻度
+        line(X(i), T, X(i), H - B, GRID)
+        hm = _hm(bars[i]["t"])
+        text(max(X(i) - tw(hm, F_AXIS) / 2, L), H - B + 9, hm, MUTED, F_AXIS)
+
+    # 色塊：FVG、OB（到現在這根）、風險／報酬（最後一根右邊）
+    end = X(n - 1) + cw / 2
+    rx1 = end + ZONE
+    fx0 = X(rel(s["fvg_idx"])) - cw / 2
     if s.get("ob"):
-        o.rectangle([ox0, Y(s["ob"][1]), fx1, Y(s["ob"][0])], fill=(255, 169, 77, 70))
-    # 被掃的價位、MSS 線
-    dash(Y(s["pool"]), L, W - R, (134, 142, 150))
-    m0 = X(max(rel(s["sweep_idx"]) - 10, 0))
-    dash(Y(s["ref"]), m0, X(n - 1), (132, 94, 247), gap=3)
-    # 進場／出場價／目標價 和 風險／報酬區
-    rx0, rx1 = X(n - 1) + cw / 2, W - R + 6
-    o.rectangle([rx0, min(Y(e), Y(st)), rx1, max(Y(e), Y(st))], fill=(201, 42, 42, 40))
-    o.rectangle([rx0, min(Y(e), Y(tg)), rx1, max(Y(e), Y(tg))], fill=(43, 138, 62, 40))
-    # 右邊的價位標籤：一律用 FVG HIGH／FVG LOW（進場價：做空＝LOW、做多＝HIGH）
-    blo, bhi = s["fvg"]
-    BLUE = (28, 126, 214)
-    side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
-    tags = [(e, BLUE, side), (st, (201, 42, 42), "STOP"), (tg, (43, 138, 62), "TARGET")]
-    for v, name in ((bhi, "FVG HIGH"), (blo, "FVG LOW")):
-        if name != side:
-            tags.append((v, BLUE, name))
-        x = fx1
-        while x < rx1:                                           # 缺口上下緣都畫虛線拉到右邊
-            d.line([(x, Y(v)), (min(x + 6, rx1), Y(v))], fill=BLUE, width=2)
-            x += 11
-    if side == "ENTRY":
-        d.line([(rx0, Y(e)), (rx1, Y(e))], fill=BLUE, width=3)
-    tags.sort(key=lambda t: -t[0])
-    ys = []
-    for v, _, _ in tags:
-        ys.append(max(Y(v) - 12, ys[-1] + 26 if ys else T - 12))
-    for (v, col, name), ty in zip(tags, ys):
-        if col != BLUE:
-            d.line([(rx0, Y(v)), (rx1, Y(v))], fill=col, width=3)
-        d.line([(rx1, Y(v)), (rx1 + 10, ty + 12)], fill=col, width=2)
-        d.text((rx1 + 14, ty), f"{name} {v:,.0f}", fill=col, font=F1)
-    img = Image.alpha_composite(img, ov)
+        shade(X(rel(s["ob"][2])) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0]), ORANGE, 52, 150)
+    shade(fx0, Y(bhi), end, Y(blo), SKY, 55, 160)
+    shade(end, Y(e), rx1, Y(st), UP, 62)
+    shade(end, Y(e), rx1, Y(tg), DN, 52)
     d = ImageDraw.Draw(img)
-    # K 棒（畫在色塊上面，才看得到）
-    for i, b in enumerate(bars):
+    dash(Y(s["pool"]), L, rx1, GREY, 9, 7)                     # 被掃的價位
+    dash(Y(s["ref"]), X(max(rel(s["sweep_idx"]) - 10, 0)), rx1, PURPLE, 3, 4)     # MSS
+    # 五個價位的線：色塊內是亮線，往右到價格軸是淡虛線
+    for v, col, name in tags:
+        if name.startswith("FVG"):
+            dash(Y(v), end, PR, SKY, 6, 5)
+        else:
+            c = {"STOP": UP, "TARGET": DN, "SWEEP": PURPLE}.get(name, SKY)
+            line(end, Y(v), rx1, Y(v), c, 2)
+            dash(Y(v), rx1, PR, c, 2, 5, 1)
+
+    for i, b in enumerate(bars):                               # K 棒
         col = UP if b["c"] >= b["o"] else DN
-        d.line([(X(i), Y(b["h"])), (X(i), Y(b["l"]))], fill=col, width=1)
+        line(X(i), Y(b["h"]), X(i), Y(b["l"]), col, 1.2)
         y0, y1 = sorted((Y(b["o"]), Y(b["c"])))
-        d.rectangle([X(i) - cw * 0.32, y0, X(i) + cw * 0.32, max(y1, y0 + 1)], fill=col)
+        d.rectangle(P(X(i) - cw * 0.34, y0, X(i) + cw * 0.34, max(y1, y0 + 1)), fill=col)
     for g in ch.get("gaps") or []:                             # 缺資料的地方畫一條直線，才不會看成連續的
         gx = X(g) - cw / 2
         for y in range(T, H - B, 12):
-            d.line([(gx, y), (gx, min(y + 6, H - B))], fill=(230, 119, 0), width=2)
-        d.text((gx + 4, H - B - 20), "GAP", fill=(230, 119, 0), font=F2)
-    def label(x, y, text, col, font):                          # 加白邊，壓在 K 棒上也看得清楚
-        try:
-            d.text((x, y), text, fill=col, font=font, stroke_width=3, stroke_fill="white")
-        except (TypeError, ValueError):
-            d.text((x, y), text, fill=col, font=font)
+            line(gx, y, gx, min(y + 6, H - B), ORANGE, 2)
+        text(gx + 4, H - B - 24, "GAP", ORANGE, F_AXIS)
+    # 掃蕩極點三角形
+    ex, ey, up = X(rel(s["ext_idx"])), Y(s["ext"]), 1 if long else -1
+    d.polygon(P(ex, ey + 4 * up, ex - 8, ey + 17 * up, ex + 8, ey + 17 * up), fill=PURPLE)
+    line(L, H - B, PR, H - B, BORDER)
+    line(PR, T, PR, H - B, BORDER)
 
-    # 掃蕩極點
-    ex, ey = X(rel(s["ext_idx"])), Y(s["ext"])
-    d.polygon([(ex, ey + (2 if long else -2)), (ex - 7, ey + (14 if long else -14)), (ex + 7, ey + (14 if long else -14))], fill=(28, 126, 214))
-    label(ex + 10, ey + (6 if long else -28), f"sweep {s['ext']:,.0f}", (28, 126, 214), F2)
-    label(L + 6, Y(s["pool"]) + (4 if long else -24), f"swept {s['pool']:,.0f}", (73, 80, 87), F2)
-    label(max(m0 - 120, L + 6), Y(s["ref"]) + (-24 if long else 4), f"MSS {s['ref']:,.0f}", (103, 65, 217), F2)
-    label(fx0 - 56, (Y(s["fvg"][1]) + Y(s["fvg"][0])) / 2 - 11, "FVG", (25, 113, 194), F1)
-    if s.get("ob"):
-        label(ox0 - 40, Y(s["ob"][1]) - 10, "OB", (232, 89, 12), F1)
-    d.rectangle([L, T, W - R, H - B], outline=(190, 190, 190), width=1)
-    ttl = f"ICT {ch.get('tag') or ''} {'LONG' if long else 'SHORT'}   {ch.get('day', '')} {s.get('when', '')}   risk {s['risk']:.0f} pts   1:{s['rr']:g}"
-    d.text((L, 22), ttl, fill=(33, 37, 41), font=F3)
+    # 右側價格軸：五個價位用實心標籤，其他是一般刻度
+    tags.sort(key=lambda t: -t[0])                             # 由上到下；太近的錯開
+    ys = []
+    for v, _, _ in tags:
+        ys.append(max(Y(v) - 16, ys[-1] + 35 if ys else T))
+    floor = H - B - 32
+    for k in range(len(ys) - 1, -1, -1):
+        ys[k] = min(ys[k], floor - 35 * (len(ys) - 1 - k))
+    for v in grid:
+        if all(abs(Y(v) - (ty + 16)) > 27 for ty in ys):
+            text(PR + 18, Y(v) - 10, f"{v:,.0f}", MUTED, F_AXIS)
+    for (v, col, name), ty in zip(tags, ys):
+        x0, x1 = PR + 8, W - 8
+        d.polygon(P(PR, Y(v), x0 + 2, ty + 7, x0 + 2, ty + 25), fill=col)        # 小尖角指到原本的價位
+        d.rounded_rectangle(P(x0, ty, x1, ty + 32), radius=6 * K, fill=col)
+        text(x0 + 11, ty + 4, name, (255, 255, 255), F_TAG)
+        num = f"{v:,.0f}"
+        text(x1 - 11 - tw(num, F_TAG), ty + 4, num, (255, 255, 255), F_TAG, bold=True)
+
+    # 標題列：方向色牌＋時間，右邊是風險和風報比
+    kind = {"SETUP": "SETUP ", "TEST": "TEST "}.get(ch.get("tag") or "", "")
+    badge = f"{kind}{'LONG' if long else 'SHORT'}"
+    bw = tw(badge, F_HEAD) + 30
+    d.rounded_rectangle(P(L, 16, L + bw, 56), radius=8 * K, fill=RED if long else GREEN)     # 做多紅、做空綠
+    text(L + 15, 20, badge, (255, 255, 255), F_HEAD, bold=True)
+    when = f"{ch.get('day', '')} {s.get('when', '')}".strip()
+    text(L + bw + 16, 22, when, TEXT, F_HEAD)
+    stats = [("RISK ", MUTED), (f"{s['risk']:.0f}", TEXT), ("    RR ", MUTED), (f"1:{s['rr']:g}", TEXT)]
+    sx = W - 14 - sum(tw(a, F_HEAD) for a, _ in stats)
+    for a, col in stats:
+        text(sx, 22, a, col, F_HEAD)
+        sx += tw(a, F_HEAD)
+    lx, ly = L + 2, 72                                         # 圖例
+    for kind, col, name in (("box", SKY, "FVG"), ("box", ORANGE, "OB"), ("tri", PURPLE, "SWEEP"), ("dash", GREY, "SWEPT"), ("dash", PURPLE, "MSS")):
+        if name == "OB" and not s.get("ob"):
+            continue
+        if kind == "box":
+            shade(lx, ly + 3, lx + 24, ly + 19, col, 80, 200)
+            d = ImageDraw.Draw(img)
+        elif kind == "tri":
+            d.polygon(P(lx + 12, ly + 11 - 7 * up, lx + 4, ly + 11 + 6 * up, lx + 20, ly + 11 + 6 * up), fill=col)
+        else:
+            dash(ly + 11, lx, lx + 26, col, 3 if name == "MSS" else 7, 4, 2)
+        text(lx + 32, ly + 1, name, MUTED, F_SUB)
+        lx += 32 + tw(name, F_SUB) + 30
+
+    out = img.convert("RGB").resize((W, H), Image.LANCZOS)
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, format="PNG")
+    out.save(buf, format="PNG")
     return buf.getvalue()
 
 
