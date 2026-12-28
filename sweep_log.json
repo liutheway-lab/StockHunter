@@ -7710,6 +7710,30 @@
    "sf": false,
    "sn": false,
    "maxbars": 48
+  },
+  {
+   "day": "2026-12-28",
+   "sess": "0",
+   "t": 1230,
+   "ts": "2026-12-28T12:33+08:00",
+   "name": "ICT 做空 掃 38,180",
+   "tier": "ICT",
+   "dir": "short",
+   "level": 38180.0,
+   "ext": 38220.0,
+   "trend": "順勢",
+   "ratio": null,
+   "status": "track",
+   "result": null,
+   "entry": 38107.0,
+   "stop": 38220.0,
+   "stop2": 38220.0,
+   "bars": 0,
+   "rf": 0.0,
+   "rn": 0.0,
+   "sf": false,
+   "sn": false,
+   "maxbars": 48
   }
  ],
  "meta": {
