@@ -1520,6 +1520,8 @@ class Runner:
             self.eng.journal = Journal()
         self.seeded = False
         self._bf_at, self._bf_n = None, 0                       # 補抓上個交易日資料：上次嘗試時間、已嘗試幾次
+        self.warm_ok = False                                    # ICT 歷史 5分K 載入成功了沒（沒成功就沒有 60 分方向、發不出訊號）
+        self._wm_at, self._wm_n = None, 0                       # 上次嘗試載入時間、已失敗幾次
         self.hello = False
         lv0 = load_levels()
         if lv0.get("track") and lv0.get("track_day") == G.trade_day(datetime.now(TZ)):
@@ -1585,13 +1587,7 @@ class Runner:
             self.eng.manual = manual
             self.eng.levels.update(manual)
             print("掃蕩關鍵價位（手動）：", manual, flush=True)
-        if True:
-            try:                                    # ICT 暖機：用最近兩天的逐筆檔組 5分K，60 分方向先算好（不發提醒）
-                bars = self.seed_bars(now) or []
-                n_ = self.eng.ict.warm(bars)
-                print(f"ICT 暖機：{n_} 根 5分K，60分方向 {self.eng.ict.bias or '未定'}", flush=True)
-            except Exception as e:
-                print("ICT 暖機失敗：", repr(e)[:120], flush=True)
+        self._warm(now)
         if "prev_hi" not in self.eng.levels or not self.eng.pivot:
             try:
                 got = self.seed(now) or {}
@@ -1605,6 +1601,44 @@ class Runner:
                 print("掃蕩關鍵價位：", {NAMES[k]: v for k, v in self.eng.levels.items()}, "基準價", self.eng.pivot, flush=True)
             except Exception as e:
                 print("掃蕩關鍵價位補算失敗：", repr(e)[:120], flush=True)
+
+    def _warm(self, now):
+        """ICT 暖機：用期交所最近兩天的逐筆檔組 5分K，算出 60 分方向（不發任何訊號）。
+        抓不到會自動重抓（前 6 次每 10 分鐘，之後每小時），第一次失敗與載入完成都傳訊息告訴你"""
+        if self.warm_ok:
+            return
+        wait = 600 if self._wm_n <= 6 else 3600
+        if self._wm_at is not None and (now - self._wm_at).total_seconds() < wait:
+            return
+        self._wm_at = now
+        try:
+            bars = self.seed_bars(now) or []
+        except Exception as e:
+            print("ICT 暖機失敗：", repr(e)[:120], flush=True)
+            bars = []
+        if len(bars) < _cfg("FUT_ICT_WARM_MIN", 100):          # 0 根或只抓到一小段：方向算不準，當成失敗
+            self._wm_n += 1
+            print(f"ICT 暖機：只有 {len(bars)} 根 5分K，稍後重抓（第 {self._wm_n} 次失敗）", flush=True)
+            if self._wm_n == 1:
+                self._tell(["⚠️ 歷史K抓不到", "ICT 訊號可能不會發", "系統會自動重抓", "補上後會再通知你"])
+            return
+        old = self.eng.ict
+        new = Ict(self.eng)                                     # 重新照時間順序排：先歷史，再接開機後已經收到的 5分K
+        new.warm(bars)
+        new.warm(old.b5)                                        # 只記K棒、更新方向，不會補發舊訊號
+        new.live, new.charts = old.live, old.charts
+        self.eng.ict = new
+        self.warm_ok = True
+        bias = {"bull": "偏多", "bear": "偏空"}.get(new.bias, "未定")
+        note = {"bull": "目前只發做多訊號", "bear": "目前只發做空訊號"}.get(new.bias, "方向明確前不發訊號")
+        print(f"ICT 暖機：{len(bars)} 根 5分K，60分方向 {new.bias or '未定'}", flush=True)
+        self._tell(["✅ 歷史K載入完成", f"共 {len(bars)} 根 5分K", f"60分方向 {bias}", note])
+
+    def _tell(self, lines):
+        try:
+            self.send(lines)
+        except Exception as e:
+            print("通知傳送失敗：", repr(e)[:120], flush=True)
 
     @staticmethod
     def _last_day_close(now):
@@ -1667,6 +1701,7 @@ class Runner:
         now = now or datetime.now(TZ)
         n = 0
         self.ensure_levels(now)
+        self._warm(now)
         self._backfill(now)
         if G.session_of(now) is None:
             self._official_close(now)
