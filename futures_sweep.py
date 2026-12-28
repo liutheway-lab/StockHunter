@@ -1122,7 +1122,7 @@ def ict_png(ch):
             return ImageFont.load_default(size=px * K)
         except TypeError:                                      # 很舊的 Pillow：只有小字型
             return ImageFont.load_default()
-    F_TAG, F_AXIS, F_HEAD, F_SUB = font(21), font(17), font(28), font(18)
+    F_TAG, F_AXIS, F_HEAD, F_SUB = font(22), font(24), font(29), font(25)
     BG, GRID, BORDER = (19, 23, 34), (33, 39, 54), (48, 55, 72)
     TEXT, MUTED = (222, 225, 232), (125, 131, 147)
     UP, DN = (242, 72, 84), (20, 166, 138)                     # 台股習慣：紅漲綠跌
@@ -1138,7 +1138,7 @@ def ict_png(ch):
         tags.append((e, BLUE, side))
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     AXIS = int(max(probe.textlength(f"{name}  {v:,.0f}", font=F_TAG) for v, _, name in tags) / K) + 40   # 右側價格軸寬度
-    L, T, B, ZONE = 14, 108, 40, 70
+    L, T, B, ZONE = 14, 118, 48, 70
     H = 820
     W = max(1100, min(n * 9 + L + ZONE + AXIS, 1800))          # K 棒越多圖越寬（夜盤整段約 170 根）
     PR = W - AXIS                                              # 圖框右緣
@@ -1175,11 +1175,14 @@ def ict_png(ch):
     grid = [v for v in range(int(lo_ // unit + 1) * unit, int(hi_) + 1, unit)]
     for v in grid:
         line(L, Y(v), PR, Y(v), GRID)
-    step = max(n // 8, 1)
+    step, t_end = max(n // 8, 1), -99
     for i in range(0, n, step):                                # 時間刻度
         line(X(i), T, X(i), H - B, GRID)
         hm = _hm(bars[i]["t"])
-        text(max(X(i) - tw(hm, F_AXIS) / 2, L), H - B + 9, hm, MUTED, F_AXIS)
+        tx = max(X(i) - tw(hm, F_AXIS) / 2, L)
+        if tx >= t_end + 16:                                   # 跟前一個時間太擠就不寫
+            text(tx, H - B + 10, hm, MUTED, F_AXIS)
+            t_end = tx + tw(hm, F_AXIS)
 
     # 色塊：FVG、OB（到現在這根）、風險／報酬（最後一根右邊）
     end = X(n - 1) + cw / 2
@@ -1211,7 +1214,7 @@ def ict_png(ch):
         gx = X(g) - cw / 2
         for y in range(T, H - B, 12):
             line(gx, y, gx, min(y + 6, H - B), ORANGE, 2)
-        text(gx + 4, H - B - 24, "GAP", ORANGE, F_AXIS)
+        text(gx + 4, H - B - 32, "GAP", ORANGE, F_AXIS)
     # 掃蕩極點三角形
     ex, ey, up = X(rel(s["ext_idx"])), Y(s["ext"]), 1 if long else -1
     d.polygon(P(ex, ey + 4 * up, ex - 8, ey + 17 * up, ex + 8, ey + 17 * up), fill=PURPLE)
@@ -1228,7 +1231,7 @@ def ict_png(ch):
         ys[k] = min(ys[k], floor - 35 * (len(ys) - 1 - k))
     for v in grid:
         if all(abs(Y(v) - (ty + 16)) > 27 for ty in ys):
-            text(PR + 18, Y(v) - 10, f"{v:,.0f}", MUTED, F_AXIS)
+            text(PR + 18, Y(v) - 14, f"{v:,.0f}", MUTED, F_AXIS)
     for (v, col, name), ty in zip(tags, ys):
         x0, x1 = PR + 8, W - 8
         d.polygon(P(PR, Y(v), x0 + 2, ty + 7, x0 + 2, ty + 25), fill=col)        # 小尖角指到原本的價位
@@ -1250,19 +1253,19 @@ def ict_png(ch):
     for a, col in stats:
         text(sx, 22, a, col, F_HEAD)
         sx += tw(a, F_HEAD)
-    lx, ly = L + 2, 72                                         # 圖例
+    lx, ly = L + 2, 74                                         # 圖例
     for kind, col, name in (("box", SKY, "FVG"), ("box", ORANGE, "OB"), ("tri", PURPLE, "SWEEP"), ("dash", GREY, "SWEPT"), ("dash", PURPLE, "MSS")):
         if name == "OB" and not s.get("ob"):
             continue
         if kind == "box":
-            shade(lx, ly + 3, lx + 24, ly + 19, col, 80, 200)
+            shade(lx, ly + 4, lx + 28, ly + 25, col, 80, 200)
             d = ImageDraw.Draw(img)
         elif kind == "tri":
-            d.polygon(P(lx + 12, ly + 11 - 7 * up, lx + 4, ly + 11 + 6 * up, lx + 20, ly + 11 + 6 * up), fill=col)
+            d.polygon(P(lx + 14, ly + 15 - 10 * up, lx + 3, ly + 15 + 8 * up, lx + 25, ly + 15 + 8 * up), fill=col)
         else:
-            dash(ly + 11, lx, lx + 26, col, 3 if name == "MSS" else 7, 4, 2)
-        text(lx + 32, ly + 1, name, MUTED, F_SUB)
-        lx += 32 + tw(name, F_SUB) + 30
+            dash(ly + 15, lx, lx + 30, col, 3 if name == "MSS" else 7, 4, 2)
+        text(lx + 38, ly, name, MUTED, F_SUB)
+        lx += 38 + tw(name, F_SUB) + 30
 
     out = img.convert("RGB").resize((W, H), Image.LANCZOS)
     buf = io.BytesIO()
