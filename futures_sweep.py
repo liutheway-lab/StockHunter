@@ -1289,6 +1289,7 @@ class Engine:
             del self.days[k]
         self.refresh(day)
         self.pending, self.swings = [], []
+        self.ict.end_session()              # 收盤當下就作廢未成交的設定（不要拖到下一盤第一根才通知）
         return True
 
     def seed_session(self, day, sess, hi, lo):
