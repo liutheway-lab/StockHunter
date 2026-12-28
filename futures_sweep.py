@@ -16,6 +16,7 @@
 5 分K 是機器人自己每 5 秒抓期交所報價組出來的（用盤中最高最低價補上兩次抓價之間的針）。
 數字都在 config.py 的 FUT_SWEEP_ 開頭（沒設定就用預設值）。
 """
+import base64
 import csv
 import io
 import json
@@ -499,6 +500,123 @@ def _frac(bars, i, n, hi):
     return b["l"] < min(x["l"] for x in left) and b["l"] <= min(x["l"] for x in right)
 
 
+# ───────────── 5分K 存檔（重啟後接回來）─────────────
+BARS_NAME, BARS_BRANCH = "bars_5m.json", "bot-data"       # 存到獨立分支，不動 main（不影響網頁版與排程）
+BARS_KEEP = 600
+_BAR_F = ("day", "sess", "t", "o", "h", "l", "c", "v")
+
+
+def bar_key(b):
+    return (b["day"], b["sess"], b["t"])
+
+
+def bar_order(b):
+    """時間順序：同一個交易日夜盤在前、日盤在後；夜盤過午夜的排在後面"""
+    night = b["sess"] == "1"
+    return (b["day"], 0 if night else 1, b["t"] + 2400 if night and b["t"] < 1500 else b["t"])
+
+
+def union_bars(old, new, official=()):
+    """合併兩份 5分K。同一根：開盤用舊的、收盤用新的、高低取兩邊極值（重啟後第一根是半根，這樣才接得起來）。
+    official＝期交所逐筆檔組出來的，有的話一律以它為準"""
+    out = {bar_key(b): dict(b) for b in old}
+    for b in new:
+        a = out.get(bar_key(b))
+        if a is None:
+            out[bar_key(b)] = dict(b)
+        else:
+            out[bar_key(b)] = dict(b, o=a["o"], h=max(a["h"], b["h"]), l=min(a["l"], b["l"]),
+                                   v=max(a.get("v") or 0, b.get("v") or 0) or None)
+    for b in official:
+        out[bar_key(b)] = dict(b)
+    return sorted(out.values(), key=bar_order)
+
+
+def find_gaps(bars, official=frozenset()):
+    """回傳「這一根的前面缺資料」的位置。兩根都來自期交所檔案的不算（那是完整資料，中間沒有就是休市）"""
+    def mins(b):
+        t = b["t"] + 2400 if b["sess"] == "1" and b["t"] < 1500 else b["t"]
+        return t // 100 * 60 + t % 100
+
+    out = []
+    for i in range(1, len(bars)):
+        a, b = bars[i - 1], bars[i]
+        if bar_key(a) in official and bar_key(b) in official:
+            continue
+        if (a["day"], a["sess"]) == (b["day"], b["sess"]):
+            bad = mins(b) - mins(a) > 10
+        else:
+            end = 28 * 60 + 55 if a["sess"] == "1" else 13 * 60 + 40          # 上一盤最後一根：04:55／13:40
+            start = 15 * 60 if b["sess"] == "1" else 8 * 60 + 45
+            bad = mins(a) < end - 10 or mins(b) > start + 10 or (a["sess"] == "1" and (b["day"], b["sess"]) != (a["day"], "0"))
+        if bad:
+            out.append(i)
+    return out
+
+
+class BarStore:
+    """把 5分K 存在 GitHub 的 bot-data 分支。每次存檔都先跟雲端的合併，新舊兩台主機重疊時不會互相蓋掉"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pending, self._branch_ok = None, False
+
+    def _api(self, method, path, **kw):
+        return requests.request(method, f"https://api.github.com/repos/{G.GH_REPO}/{path}", timeout=20,
+                                headers={"Authorization": f"Bearer {G.GH_TOKEN}", "Accept": "application/vnd.github+json",
+                                         "X-GitHub-Api-Version": "2022-11-28"}, **kw)
+
+    def _get(self):
+        r = self._api("GET", f"contents/{BARS_NAME}", params={"ref": BARS_BRANCH})
+        if r.status_code == 404:
+            return [], None
+        r.raise_for_status()
+        j = r.json()
+        rows = json.loads(base64.b64decode(j["content"]).decode("utf-8"))
+        return [dict(zip(_BAR_F, x)) for x in rows], j["sha"]
+
+    def load(self):
+        return self._get()[0]
+
+    def _ensure_branch(self):
+        if self._branch_ok:
+            return
+        if self._api("GET", f"git/ref/heads/{BARS_BRANCH}").status_code == 404:
+            r = self._api("GET", f"git/ref/heads/{G.GH_BRANCH}")
+            r.raise_for_status()
+            r2 = self._api("POST", "git/refs", json={"ref": f"refs/heads/{BARS_BRANCH}", "sha": r.json()["object"]["sha"]})
+            if r2.status_code not in (201, 422):                    # 422＝已經有了
+                raise RuntimeError(f"建立分支失敗 {r2.status_code}")
+        self._branch_ok = True
+
+    def write(self, bars):
+        self._ensure_branch()
+        remote, sha = self._get()
+        rows = [[b.get(k) for k in _BAR_F] for b in union_bars(remote, bars)[-BARS_KEEP:]]
+        body = {"message": "更新 5分K", "branch": BARS_BRANCH,
+                "content": base64.b64encode(json.dumps(rows, separators=(",", ":")).encode("utf-8")).decode("ascii")}
+        if sha:
+            body["sha"] = sha
+        r = self._api("PUT", f"contents/{BARS_NAME}", json=body)
+        if r.status_code not in (200, 201):
+            raise RuntimeError(f"5分K 存檔失敗 {r.status_code}")
+
+    def save(self, bars):
+        """背景存檔：上一次還沒存完就只留最新的那份"""
+        self._pending = [dict(b) for b in bars]
+
+        def go():
+            with self._lock:
+                data, self._pending = self._pending, None
+                if data is None:
+                    return
+                try:
+                    self.write(data)
+                except Exception as e:
+                    print("5分K 存檔失敗：", repr(e)[:100], flush=True)
+        threading.Thread(target=go, daemon=True).start()
+
+
 class Ict:
     def __init__(self, eng):
         self.eng = eng
@@ -513,6 +631,8 @@ class Ict:
         self.live = []                    # 已經發出去的單：盯出場價、目標價
         self.used = set()                 # 已經用掉的流動性（價位類）
         self.charts = []                  # 發出訊號時順便存下來的圖資料，Runner 會取走去畫圖、傳 Telegram
+        self.notes = []                   # 收盤時才作廢的預備通知，Runner 會取走傳出去
+        self.official = frozenset()       # 哪些 5分K 來自期交所檔案（完整資料）
 
     # ── 資料進來 ──
     def _bar(self, i):
@@ -597,9 +717,45 @@ class Ict:
                 n0 += 1
         return n0
 
+    def merged(self, extra=(), official=()):
+        """把存檔／期交所檔案的 5分K 併進來，整個重算。進行中的設定、已發出的單都保留。沒有變化回傳自己"""
+        bars = union_bars(extra, self.b5, official)
+        off = self.official | {bar_key(b) for b in official}
+        if [[b.get(k) for k in _BAR_F] for b in bars] == [[b.get(k) for k in _BAR_F] for b in self.b5]:
+            self.official = off
+            return self
+        new = Ict(self.eng)
+        new.official = off
+        new.warm(bars)
+        pos = {bar_key(b): new.base + i for i, b in enumerate(new.b5)}
+        mv = lambda i: pos.get(bar_key(self.b5[i - self.base]), new.base) if self.base <= i < self.n else new.base
+        for st in self.setups:
+            st = dict(st)
+            for k in ("sweep_idx", "ext_idx", "armed_idx", "mss_idx", "fvg_idx", "pool_idx"):
+                if st.get(k) is not None:
+                    st[k] = mv(st[k])
+            if st.get("ob"):
+                st["ob"] = (st["ob"][0], st["ob"][1], mv(st["ob"][2]))
+            new.setups.append(st)
+        for side, lst in self.sw5.items():                       # 已經掃過的轉折維持「用掉了」
+            used = {mv(x["idx"]) for x in lst if x["used"]}
+            for x in new.sw5[side]:
+                x["used"] = x["idx"] in used
+        new.used, new.live, new.charts, new.notes = self.used, self.live, self.charts, self.notes
+        return new
+
+    def gap_since(self, idx):
+        """從第 idx 根到現在，中間有沒有缺資料"""
+        i0 = max(idx - self.base, 0)
+        return bool(find_gaps(self.b5[i0:], self.official))
+
+    def _from(self, s):
+        return min(s.get("pool_idx", s["sweep_idx"]), s["ext_idx"] - 20)
+
     def end_session(self):
         """一個盤結束：把組到一半的 60 分K 收掉；進行中的設定、還在盯的單都作廢（下一個盤重新來）"""
         self._close60()
+        self.notes += [self._cancel_card(s, "本盤收盤了") for s in self.setups if s.get("told")]
         self.setups, self.live = [], []
 
     # ── 找流動性 ──
@@ -694,7 +850,8 @@ class Ict:
             ref, ref_t = self._pivot_ref(d, i)
             if ref is None:
                 continue
-            self.setups.append({"dir": d, "stage": "swept", "pool": p["level"], "label": p["label"], "pool_t": p["t"],
+            pool_idx = p["sw"]["idx"] if "sw" in p else max(i - 20, self.base)
+            self.setups.append({"dir": d, "pool_idx": pool_idx, "stage": "swept", "pool": p["level"], "label": p["label"], "pool_t": p["t"],
                                 "sweep_idx": i, "ext": ext, "ext_t": bar["t"], "ext_idx": i, "ref": ref, "ref_t": ref_t, "mss_idx": None})
 
     def _advance(self, bar, i):
@@ -704,6 +861,8 @@ class Ict:
             d = s["dir"]
             long = d == "long"
             if not self._need_bias(d):
+                if s.get("told"):
+                    out.append(self._cancel_card(s, "60分方向變了"))
                 continue                                         # 60 分方向翻了：作廢
             if s["stage"] == "swept":
                 if i - s["sweep_idx"] > _cfg("FUT_ICT_MSS_BARS", 12):
@@ -725,10 +884,15 @@ class Ict:
                         if not self._arm(s, g, i):
                             continue
                         s["armed_t"] = bar["t"]
+                        if _cfg("FUT_ICT_PREP", True):
+                            s["told"] = True
+                            out.append(self._prep(s, bar))
                 keep.append(s)
                 continue
             # armed：等價格回到進場價
             if i - s["armed_idx"] > _cfg("FUT_ICT_ENTRY_BARS", 24):
+                if s.get("told"):
+                    out.append(self._cancel_card(s, "太久沒回到進場價"))
                 continue
             if i == s["armed_idx"]:
                 keep.append(s)
@@ -736,6 +900,8 @@ class Ict:
             dead = (bar["l"] <= s["stop"]) if long else (bar["h"] >= s["stop"])
             ran = (bar["h"] >= s["target"]) if long else (bar["l"] <= s["target"])
             if dead or ran:
+                if s.get("told"):
+                    out.append(self._cancel_card(s, "價格越過出場價" if dead else "沒回測就到目標價"))
                 continue
             if (bar["l"] <= s["entry"]) if long else (bar["h"] >= s["entry"]):
                 out.append(self._fire(s, f"{_hm(bar['t'])}", bar))
@@ -780,6 +946,8 @@ class Ict:
                 continue
             long = s["dir"] == "long"
             if (price <= s["stop"]) if long else (price >= s["stop"]):
+                if s.get("told"):
+                    out.append(self._cancel_card(s, "價格越過出場價"))
                 continue
             if (price <= s["entry"]) if long else (price >= s["entry"]):
                 bar = {"day": (self.eng.skey or ("", ""))[0], "sess": (self.eng.skey or ("", ""))[1],
@@ -790,6 +958,41 @@ class Ict:
         self.setups = keep
         return out
 
+    # ── 預備／取消 ──
+    def _prep(self, s, bar):
+        """掃蕩＋MSS＋FVG 都到齊、還沒回到進場價：先通知，讓你有時間看圖"""
+        long = s["dir"] == "long"
+        L = [f"👀 ICT 預備（做{'多' if long else '空'}）",
+             "還沒進場 等價格回來",
+             *(["⚠️ 資料有缺口 請對圖"] if self.gap_since(self._from(s)) else []),
+             f"掃 {s['label']} {f0(s['pool'])}",
+             f"MSS {'站上' if long else '跌破'} {f0(s['ref'])}",
+             f"FVG {f0(s['fvg'][0])}～{f0(s['fvg'][1])}"]
+        if s.get("ob"):
+            L.append(f"OB {f0(s['ob'][0])}～{f0(s['ob'][1])}")
+        L += [f"進場 {f0(s['entry'])}",
+              f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
+              f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
+              f"風險 {s['risk']:.0f} 點"]
+        self._chart(s, _hm(bar["t"]), "預備", "SETUP")
+        return L
+
+    def _cancel_card(self, s, why):
+        return ["✖ ICT 預備取消", f"做{'多' if s['dir'] == 'long' else '空'} 進場 {f0(s['entry'])}", why]
+
+    def _chart(self, s, when, name, tag):
+        if not _cfg("FUT_ICT_CHART", True):
+            return
+        long = s["dir"] == "long"
+        first = self.n - 1                                       # 這個盤的第一根：整段開盤時間都畫出來
+        while first > self.base and (self._bar(first - 1)["day"], self._bar(first - 1)["sess"]) == (self._bar(first)["day"], self._bar(first)["sess"]):
+            first -= 1
+        w0 = max(self.base, min(first, s["ext_idx"] - _cfg("FUT_ICT_CHART_PRE", 20)))   # 剛開盤時至少往前帶掃蕩前 20 根
+        self.charts.append({"setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
+                            "day": self.b5[-1]["day"], "tag": tag, "gaps": find_gaps(self.b5[w0 - self.base:], self.official),
+                            "title": f"ICT {name} {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
+        del self.charts[:-3]
+
     # ── 發單、盯單 ──
     def _fire(self, s, when, bar):
         d = s["dir"]
@@ -798,6 +1001,7 @@ class Ict:
         tag = "結構向上" if long else "結構向下"
         L = [f"{'🔺' if long else '🔻'} ICT {'做多' if long else '做空'}訊號",
              f"60分{'偏多' if long else '偏空'} {tag}",
+             *(["⚠️ 資料有缺口 請對圖"] if self.gap_since(self._from(s)) else []),
              f"掃 {s['label']} {f0(s['pool'])}"]
         L.append(f"　{'最低' if long else '最高'}到 {_at(s['ext'], s['ext_t'])}")
         L += [f"MSS {'站上' if long else '跌破'} {f0(s['ref'])}", f"　確認 {_hm(s['mss_t'])}",
@@ -819,11 +1023,7 @@ class Ict:
             fake = dict(bar, c=s["entry"])
             j.opened(item, fake, None)
             j.confirmed(item, fake)
-        if _cfg("FUT_ICT_CHART", True):
-            w0 = max(self.base, s["ext_idx"] - _cfg("FUT_ICT_CHART_PRE", 20))        # 從掃蕩前 20 根畫到現在
-            self.charts.append({"setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
-                                "day": self.b5[-1]["day"], "title": f"ICT {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
-            del self.charts[:-3]
+        self._chart(s, when, "訊號", "")
         self.live.append({"dir": d, "entry": s["entry"], "stop": s["stop"], "target": s["target"], "rr": s["rr"], "age": 0})
         return L
 
@@ -894,9 +1094,11 @@ def ict_png(ch):
     from PIL import Image, ImageDraw, ImageFont
     s, bars, w0 = ch["setup"], ch["bars"], ch["start"]
     long = s["dir"] == "long"
-    W, H, L, R, T, B = 1000, 680, 70, 215, 70, 50
+    L, R, T, B = 84, 285, 76, 54
+    W = max(1100, min(len(bars) * 9 + L + R, 1800))             # K 棒越多圖越寬（夜盤整段約 170 根）
+    H = 760
     try:
-        F1, F2, F3 = (ImageFont.load_default(size=n) for n in (17, 14, 20))
+        F1, F2, F3 = (ImageFont.load_default(size=n) for n in (21, 18, 25))
     except TypeError:                                          # 很舊的 Pillow：只有小字型
         F1 = F2 = F3 = ImageFont.load_default()
     e, st, tg = s["entry"], s["stop"], s["target"]
@@ -916,11 +1118,11 @@ def ict_png(ch):
     for k in range(6):                                         # 橫向格線＋價格刻度
         v = lo_ + (hi_ - lo_) * k / 5
         d.line([(L, Y(v)), (W - R, Y(v))], fill=(230, 230, 230), width=1)
-        d.text((4, Y(v) - 8), f"{v:,.0f}", fill=(110, 110, 110), font=F2)
-    step = max(n // 7, 1)
+        d.text((4, Y(v) - 10), f"{v:,.0f}", fill=(110, 110, 110), font=F2)
+    step = max(n // 8, 1)
     for i in range(0, n, step):                                # 時間刻度
         hm = _hm(bars[i]["t"])
-        d.text((X(i) - 18, H - B + 8), hm, fill=(110, 110, 110), font=F2)
+        d.text((X(i) - 22, H - B + 8), hm, fill=(110, 110, 110), font=F2)
     rel = lambda idx: idx - w0
     def dash(y, x0, x1, col, gap=7, wd=2):
         x = x0
@@ -935,17 +1137,35 @@ def ict_png(ch):
         o.rectangle([ox0, Y(s["ob"][1]), fx1, Y(s["ob"][0])], fill=(255, 169, 77, 70))
     # 被掃的價位、MSS 線
     dash(Y(s["pool"]), L, W - R, (134, 142, 150))
-    d.text((L + 4, Y(s["pool"]) + (3 if long else -19)), f"swept {s['pool']:,.0f}", fill=(73, 80, 87), font=F2)
     m0 = X(max(rel(s["sweep_idx"]) - 10, 0))
     dash(Y(s["ref"]), m0, X(n - 1), (132, 94, 247), gap=3)
-    d.text((m0 + 2, Y(s["ref"]) + (-19 if long else 3)), f"MSS {s['ref']:,.0f}", fill=(103, 65, 217), font=F2)
     # 進場／出場價／目標價 和 風險／報酬區
     rx0, rx1 = X(n - 1) + cw / 2, W - R + 6
     o.rectangle([rx0, min(Y(e), Y(st)), rx1, max(Y(e), Y(st))], fill=(201, 42, 42, 40))
     o.rectangle([rx0, min(Y(e), Y(tg)), rx1, max(Y(e), Y(tg))], fill=(43, 138, 62, 40))
-    for v, col, name in ((e, (28, 126, 214), "ENTRY"), (st, (201, 42, 42), "STOP"), (tg, (43, 138, 62), "TARGET")):
-        d.line([(rx0, Y(v)), (rx1, Y(v))], fill=col, width=3)
-        d.text((rx1 + 6, Y(v) - 10), f"{name} {v:,.0f}", fill=col, font=F1)
+    # 右邊的價位標籤：一律用 FVG HIGH／FVG LOW（進場價：做空＝LOW、做多＝HIGH）
+    blo, bhi = s["fvg"]
+    BLUE = (28, 126, 214)
+    side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
+    tags = [(e, BLUE, side), (st, (201, 42, 42), "STOP"), (tg, (43, 138, 62), "TARGET")]
+    for v, name in ((bhi, "FVG HIGH"), (blo, "FVG LOW")):
+        if name != side:
+            tags.append((v, BLUE, name))
+        x = fx1
+        while x < rx1:                                           # 缺口上下緣都畫虛線拉到右邊
+            d.line([(x, Y(v)), (min(x + 6, rx1), Y(v))], fill=BLUE, width=2)
+            x += 11
+    if side == "ENTRY":
+        d.line([(rx0, Y(e)), (rx1, Y(e))], fill=BLUE, width=3)
+    tags.sort(key=lambda t: -t[0])
+    ys = []
+    for v, _, _ in tags:
+        ys.append(max(Y(v) - 12, ys[-1] + 26 if ys else T - 12))
+    for (v, col, name), ty in zip(tags, ys):
+        if col != BLUE:
+            d.line([(rx0, Y(v)), (rx1, Y(v))], fill=col, width=3)
+        d.line([(rx1, Y(v)), (rx1 + 10, ty + 12)], fill=col, width=2)
+        d.text((rx1 + 14, ty), f"{name} {v:,.0f}", fill=col, font=F1)
     img = Image.alpha_composite(img, ov)
     d = ImageDraw.Draw(img)
     # K 棒（畫在色塊上面，才看得到）
@@ -954,15 +1174,28 @@ def ict_png(ch):
         d.line([(X(i), Y(b["h"])), (X(i), Y(b["l"]))], fill=col, width=1)
         y0, y1 = sorted((Y(b["o"]), Y(b["c"])))
         d.rectangle([X(i) - cw * 0.32, y0, X(i) + cw * 0.32, max(y1, y0 + 1)], fill=col)
+    for g in ch.get("gaps") or []:                             # 缺資料的地方畫一條直線，才不會看成連續的
+        gx = X(g) - cw / 2
+        for y in range(T, H - B, 12):
+            d.line([(gx, y), (gx, min(y + 6, H - B))], fill=(230, 119, 0), width=2)
+        d.text((gx + 4, H - B - 20), "GAP", fill=(230, 119, 0), font=F2)
+    def label(x, y, text, col, font):                          # 加白邊，壓在 K 棒上也看得清楚
+        try:
+            d.text((x, y), text, fill=col, font=font, stroke_width=3, stroke_fill="white")
+        except (TypeError, ValueError):
+            d.text((x, y), text, fill=col, font=font)
+
     # 掃蕩極點
     ex, ey = X(rel(s["ext_idx"])), Y(s["ext"])
-    d.polygon([(ex, ey + (2 if long else -2)), (ex - 6, ey + (12 if long else -12)), (ex + 6, ey + (12 if long else -12))], fill=(28, 126, 214))
-    d.text((ex + 10, ey + (2 if long else -20)), f"sweep {s['ext']:,.0f}", fill=(28, 126, 214), font=F2)
-    d.text((fx1 - 34, Y(s["fvg"][1]) + 2), "FVG", fill=(25, 113, 194), font=F1)
+    d.polygon([(ex, ey + (2 if long else -2)), (ex - 7, ey + (14 if long else -14)), (ex + 7, ey + (14 if long else -14))], fill=(28, 126, 214))
+    label(ex + 10, ey + (6 if long else -28), f"sweep {s['ext']:,.0f}", (28, 126, 214), F2)
+    label(L + 6, Y(s["pool"]) + (4 if long else -24), f"swept {s['pool']:,.0f}", (73, 80, 87), F2)
+    label(max(m0 - 120, L + 6), Y(s["ref"]) + (-24 if long else 4), f"MSS {s['ref']:,.0f}", (103, 65, 217), F2)
+    label(fx0 - 56, (Y(s["fvg"][1]) + Y(s["fvg"][0])) / 2 - 11, "FVG", (25, 113, 194), F1)
     if s.get("ob"):
-        d.text((ox0 + 3, Y(s["ob"][1]) - 18), "OB", fill=(232, 89, 12), font=F1)
+        label(ox0 - 40, Y(s["ob"][1]) - 10, "OB", (232, 89, 12), F1)
     d.rectangle([L, T, W - R, H - B], outline=(190, 190, 190), width=1)
-    ttl = f"ICT {'LONG' if long else 'SHORT'}   {ch.get('day', '')} {s.get('when', '')}   risk {s['risk']:.0f} pts   1:{s['rr']:g}"
+    ttl = f"ICT {ch.get('tag') or ''} {'LONG' if long else 'SHORT'}   {ch.get('day', '')} {s.get('when', '')}   risk {s['risk']:.0f} pts   1:{s['rr']:g}"
     d.text((L, 22), ttl, fill=(33, 37, 41), font=F3)
     buf = io.BytesIO()
     img.convert("RGB").save(buf, format="PNG")
@@ -1508,7 +1741,7 @@ def card(lines):
 class Runner:
     """每次呼叫 step() 做一次：抓價、組 5 分K、判斷、通知。send(lines) 由外面決定怎麼傳"""
 
-    def __init__(self, send, quote=quote_full, seed=seed_levels, official=quote_official, seed_bars=seed_bars, photo=None):
+    def __init__(self, send, quote=quote_full, seed=seed_levels, official=quote_official, seed_bars=seed_bars, photo=None, store=None):
         self.send, self.quote, self.seed, self.official = send, quote, seed, official
         self.seed_bars = seed_bars
         self.photo = photo or send_photo_owner
@@ -1520,6 +1753,11 @@ class Runner:
             self.eng.journal = Journal()
         self.seeded = False
         self._bf_at, self._bf_n = None, 0                       # 補抓上個交易日資料：上次嘗試時間、已嘗試幾次
+        self.store = store if store is not None else (BarStore() if getattr(G, "GH_TOKEN", "") else None)
+        self._saved_key = None                                  # 最後一次存檔時的最後一根
+        self._t0, self._late = None, [3, 10]                    # 啟動時間；開機後第幾分鐘再讀一次存檔（接舊主機最後存的）
+        self._fill_at, self._fill_box, self._filling = None, None, False
+        self.bg = True                                          # 補缺口的下載放背景，不卡抓價
         self.warm_ok = False                                    # ICT 歷史 5分K 載入成功了沒（沒成功就沒有 60 分方向、發不出訊號）
         self._wm_at, self._wm_n = None, 0                       # 上次嘗試載入時間、已失敗幾次
         self.hello = False
@@ -1612,27 +1850,81 @@ class Runner:
             return
         self._wm_at = now
         try:
-            bars = self.seed_bars(now) or []
+            hist = self.seed_bars(now) or []
         except Exception as e:
             print("ICT 暖機失敗：", repr(e)[:120], flush=True)
-            bars = []
+            hist = []
+        saved = self._load_saved()
+        bars = union_bars(saved, [], hist)
         if len(bars) < _cfg("FUT_ICT_WARM_MIN", 100):          # 0 根或只抓到一小段：方向算不準，當成失敗
             self._wm_n += 1
             print(f"ICT 暖機：只有 {len(bars)} 根 5分K，稍後重抓（第 {self._wm_n} 次失敗）", flush=True)
             if self._wm_n == 1:
                 self._tell(["⚠️ 歷史K抓不到", "ICT 訊號可能不會發", "系統會自動重抓", "補上後會再通知你"])
             return
-        old = self.eng.ict
-        new = Ict(self.eng)                                     # 重新照時間順序排：先歷史，再接開機後已經收到的 5分K
-        new.warm(bars)
-        new.warm(old.b5)                                        # 只記K棒、更新方向，不會補發舊訊號
-        new.live, new.charts = old.live, old.charts
+        new = self.eng.ict.merged(saved, hist)
         self.eng.ict = new
         self.warm_ok = True
         bias = {"bull": "偏多", "bear": "偏空"}.get(new.bias, "未定")
         note = {"bull": "目前只發做多訊號", "bear": "目前只發做空訊號"}.get(new.bias, "方向明確前不發訊號")
         print(f"ICT 暖機：{len(bars)} 根 5分K，60分方向 {new.bias or '未定'}", flush=True)
         self._tell(["✅ 歷史K載入完成", f"共 {len(bars)} 根 5分K", f"60分方向 {bias}", note])
+
+    def _load_saved(self):
+        if self.store is None:
+            return []
+        try:
+            return self.store.load()
+        except Exception as e:
+            print("5分K 存檔讀取失敗：", repr(e)[:100], flush=True)
+            return []
+
+    def _late_merge(self, now):
+        """開機幾分鐘後再讀一次存檔：部署時舊主機會多跑一下，它最後存的幾根這時才看得到"""
+        if self.store is None:
+            return
+        if self._t0 is None:
+            self._t0 = now
+        if not self._late or (now - self._t0).total_seconds() < self._late[0] * 60:
+            return
+        self._late.pop(0)
+        saved = self._load_saved()
+        if saved:
+            self.eng.ict = self.eng.ict.merged(saved)
+
+    def _fill_gaps(self, now):
+        """最近有缺資料：每小時重抓一次期交所檔案，出來了就補上（通常收盤後才有當天的）"""
+        box, self._fill_box = self._fill_box, None
+        if box:
+            self.eng.ict = self.eng.ict.merged(official=box)
+        if not self.warm_ok or self._filling:
+            return
+        if self._fill_at is None:
+            self._fill_at = now                              # 剛開機已經抓過一次
+        if (now - self._fill_at).total_seconds() < 3600 or not find_gaps(self.eng.ict.b5[-300:], self.eng.ict.official):
+            return
+        self._fill_at, self._filling = now, True
+
+        def go():
+            try:
+                self._fill_box = self.seed_bars(now) or None
+            except Exception as e:
+                print("補缺口失敗：", repr(e)[:100], flush=True)
+            finally:
+                self._filling = False
+
+        if self.bg:
+            threading.Thread(target=go, daemon=True).start()
+        else:
+            go()
+
+    def _persist(self):
+        """每完成一根 5分K 就存一次"""
+        b5 = self.eng.ict.b5
+        if self.store is None or not b5 or bar_key(b5[-1]) == self._saved_key:
+            return
+        self._saved_key = bar_key(b5[-1])
+        self.store.save(b5[-BARS_KEEP:])
 
     def _tell(self, lines):
         try:
@@ -1680,6 +1972,9 @@ class Runner:
 
     def _charts(self):
         """取走剛發出的 ICT 訊號圖資料，在背景畫圖、傳 Telegram（失敗只印 log，不影響文字提醒）"""
+        notes, self.eng.ict.notes = self.eng.ict.notes, []
+        for L in notes:
+            self._tell(L)
         chs, self.eng.ict.charts = self.eng.ict.charts, []
         for ch in chs:
             def go(ch=ch):
@@ -1699,9 +1994,17 @@ class Runner:
     def step(self, now=None):
         """回傳這一次送出的提醒數（測試用）；沒開盤時回 -1"""
         now = now or datetime.now(TZ)
+        try:
+            return self._step(now)
+        finally:
+            self._persist()
+
+    def _step(self, now):
         n = 0
         self.ensure_levels(now)
         self._warm(now)
+        self._late_merge(now)
+        self._fill_gaps(now)
         self._backfill(now)
         if G.session_of(now) is None:
             self._official_close(now)
@@ -1719,6 +2022,7 @@ class Runner:
                     self._save(now)
                     if sess == "0":
                         self._off_day = G.trade_day(now)            # 等官方收盤價
+                self._charts()
             return -1 if n == 0 else n
         q = self.quote(now)
         self.last_q, self.last_at = q, now
@@ -2147,6 +2451,36 @@ def journal_lines():
     """「期貨→掃蕩紀錄」：機器人在跑就用它記憶體裡的，不然讀存檔"""
     j = RUNNER.eng.journal if (RUNNER is not None and RUNNER.eng.journal) else Journal()
     return j.lines()
+
+
+def _sample_chart():
+    """測試圖用的假資料（做空例子），只是確認圖片畫得出來、傳得到"""
+    path = [38300, 38330, 38310, 38350, 38380, 38340, 38370, 38400, 38390, 38430, 38470, 38420, 38360, 38290, 38230, 38250, 38280]
+    bars = [{"day": "TEST", "sess": "0", "t": 900 + i * 5 if i < 12 else 1000 + (i - 12) * 5, "o": o, "c": c,
+             "h": max(o, c) + 12, "l": min(o, c) - 12} for i, (o, c) in enumerate(zip(path, path[1:]))]
+    ext = max(b["h"] for b in bars)
+    s = {"dir": "short", "pool": 38412, "label": "", "sweep_idx": 9, "ext": ext, "ext_idx": 9, "ref": 38328, "fvg": (38302, 38348),
+         "fvg_idx": 11, "ob": (38420, 38455, 9), "entry": 38302, "stop": ext + 5, "target": 38302 - 3 * (ext + 5 - 38302),
+         "risk": ext + 5 - 38302, "rr": 3.0, "when": ""}
+    return {"setup": s, "start": 0, "bars": bars, "day": "", "tag": "TEST"}
+
+
+def test_chart():
+    """「期貨→測試圖」：傳一張假資料的圖，確認訊號圖傳得到"""
+    r = RUNNER
+    if r is None:
+        return ["掃蕩提醒還沒啟動", "請稍後再按一次"]
+
+    def go():
+        try:
+            if r.photo(ict_png(_sample_chart()), "ICT 測試圖（假資料，不是訊號）") is False:
+                r._tell(["⚠️ 測試圖沒傳出去", "請看 Render Logs"])
+        except Exception as e:
+            print("測試圖失敗：", repr(e)[:120], flush=True)
+            r._tell(["⚠️ 測試圖失敗", repr(e)[:20]])
+
+    threading.Thread(target=go, daemon=True).start()
+    return ["🧪 測試圖傳送中", "假資料 不是訊號", "一分鐘內沒收到圖", "就截圖給我"]
 
 
 def status_lines():
