@@ -1325,8 +1325,9 @@ def ict_png(ch):
     用 Pillow 畫（很輕、不用裝 matplotlib），文字全部用英文數字：Render 的主機沒有中文字型，中文會變成方框"""
     _need_pillow()
     from PIL import Image, ImageDraw, ImageFont
-    s, bars, w0 = ch["setup"], ch["bars"], ch["start"]
-    long = s["dir"] == "long"
+    s, bars, w0 = ch["setup"] or {}, ch["bars"], ch["start"]
+    now = ch.get("now")                                        # 現況圖（期貨→現況圖）：設定走到哪就畫到哪，沒有的就不畫
+    long = now["bias"] != "bear" if now else s["dir"] == "long"
     K = 2                                                      # 先畫兩倍大再縮小，線條和字的邊緣才平滑
     def font(px):
         try:
@@ -1340,17 +1341,22 @@ def ict_png(ch):
     RED, GREEN, BLUE, SKY = (214, 48, 64), (12, 138, 112), (46, 110, 230), (86, 190, 240)
     ORANGE, PURPLE, GREY = (245, 160, 60), (170, 130, 255), (160, 166, 180)
 
-    e, st, tg = s["entry"], s["stop"], s["target"]
+    e, st, tg = s.get("entry"), s.get("stop"), s.get("target")
     ctx, h1 = bool(ch.get("ctx")), ch.get("tf") == 60          # ctx＝5分訊號附的 60分參考圖
     zones = ch.get("zones") or []
-    blo, bhi = s["fvg"]
+    blo, bhi = s.get("fvg") or (None, None)
     n = len(bars)
-    side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
-    tags = [(st, RED, "STOP"), (s["ext"], (110, 80, 190), "SWEEP"), (bhi, BLUE, "FVG HIGH"), (blo, BLUE, "FVG LOW"), (tg, GREEN, "TARGET")]
-    if side == "ENTRY":
-        tags.append((e, BLUE, side))
-    if ctx:
-        tags = [(st, RED, "STOP"), (e, BLUE, "ENTRY"), (tg, GREEN, "TARGET")]
+    if now:
+        COL = {"NOW": (90, 96, 112), "WATCH": (176, 118, 30), "STOP": RED, "TARGET": GREEN, "ENTRY": BLUE,
+               "FVG HIGH": BLUE, "FVG LOW": BLUE, "SWEEP": (110, 80, 190), "MSS": (110, 80, 190)}
+        tags = [(v, COL[name], name) for v, name in now["tags"]]
+    else:
+        side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
+        tags = [(st, RED, "STOP"), (s["ext"], (110, 80, 190), "SWEEP"), (bhi, BLUE, "FVG HIGH"), (blo, BLUE, "FVG LOW"), (tg, GREEN, "TARGET")]
+        if side == "ENTRY":
+            tags.append((e, BLUE, side))
+        if ctx:
+            tags = [(st, RED, "STOP"), (e, BLUE, "ENTRY"), (tg, GREEN, "TARGET")]
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     AXIS = int(max(probe.textlength(f"{name}  {v:,.0f}", font=F_TAG) for v, _, name in tags) / K) + 40   # 右側價格軸寬度
     L, T, B, ZONE = 14, 118, 48, 70
@@ -1358,8 +1364,12 @@ def ict_png(ch):
     W = max(1100, min(n * 9 + L + ZONE + AXIS, 1800))          # K 棒越多圖越寬（夜盤整段約 170 根）
     PR = W - AXIS                                              # 圖框右緣
     cw = (PR - L - ZONE) / n
-    lo_ = min(min(b["l"] for b in bars), st, tg, *([blo] if not ctx else [z["lo"] for z in zones]))
-    hi_ = max(max(b["h"] for b in bars), st, tg, *([bhi] if not ctx else [z["hi"] for z in zones]))
+    if now:
+        vals = [v for v, _, _ in tags] + [z[k] for z in zones for k in ("lo", "hi")]
+    else:
+        vals = [st, tg, *([blo, bhi] if not ctx else [z[k] for z in zones for k in ("lo", "hi")])]
+    lo_ = min(min(b["l"] for b in bars), *vals)
+    hi_ = max(max(b["h"] for b in bars), *vals)
     pad = max((hi_ - lo_) * 0.06, 1)
     lo_, hi_ = lo_ - pad, hi_ + pad
     X = lambda i: L + (i + 0.5) * cw
@@ -1405,27 +1415,30 @@ def ict_png(ch):
     # 色塊：FVG、OB（到現在這根）、風險／報酬（最後一根右邊）
     end = X(n - 1) + cw / 2
     rx1 = end + ZONE
-    fx0 = 0 if ctx else X(rel(s["fvg_idx"])) - cw / 2
+    fx0 = X(max(rel(s["fvg_idx"]), 0)) - cw / 2 if blo is not None and not ctx else 0
     for k, z in enumerate(zones):                              # 參考圖：60分缺口（最靠近進場價的那個再畫它的 OB）
         if k == 0 and z["ob"]:
             shade(max(X(rel(z["ob"][2])) - cw / 2, L), Y(z["ob"][1]), end, Y(z["ob"][0]), ORANGE, 45, 140)
         shade(max(X(rel(z["idx"])) - cw / 2, L), Y(z["hi"]), end, Y(z["lo"]), SKY, 55, 160)
     if s.get("ob") and not ctx:
-        shade(X(rel(s["ob"][2])) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0]), ORANGE, 52, 150)
-    if not ctx:
+        shade(X(max(rel(s["ob"][2]), 0)) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0]), ORANGE, 52, 150)
+    if not ctx and blo is not None:
         shade(fx0, Y(bhi), end, Y(blo), SKY, 55, 160)
-    shade(end, Y(e), rx1, Y(st), UP, 62)
-    shade(end, Y(e), rx1, Y(tg), DN, 52)
+    if e is not None:
+        shade(end, Y(e), rx1, Y(st), UP, 62)
+        shade(end, Y(e), rx1, Y(tg), DN, 52)
     d = ImageDraw.Draw(img)
-    if not ctx:
+    if not ctx and s.get("pool") is not None:
         dash(Y(s["pool"]), L, rx1, GREY, 9, 7)                 # 被掃的價位
         dash(Y(s["ref"]), X(max(rel(s["sweep_idx"]) - 10, 0)), rx1, PURPLE, 3, 4)     # MSS
     # 五個價位的線：色塊內是亮線，往右到價格軸是淡虛線
     for v, col, name in tags:
-        if name.startswith("FVG"):
+        if name in ("NOW", "WATCH"):                          # 現價、要盯的價位：整張圖拉一條虛線
+            dash(Y(v), L, PR, GREY if name == "NOW" else ORANGE, 4 if name == "NOW" else 10, 5)
+        elif name.startswith("FVG"):
             dash(Y(v), end, PR, SKY, 6, 5)
         else:
-            c = {"STOP": UP, "TARGET": DN, "SWEEP": PURPLE}.get(name, SKY)
+            c = {"STOP": UP, "TARGET": DN, "SWEEP": PURPLE, "MSS": PURPLE}.get(name, SKY)
             line(end, Y(v), rx1, Y(v), c, 2)
             dash(Y(v), rx1, PR, c, 2, 5, 1)
 
@@ -1441,7 +1454,7 @@ def ict_png(ch):
         text(gx + 4, H - B - 32, "GAP", ORANGE, F_AXIS)
     # 掃蕩極點三角形
     up = 1 if long else -1
-    if not ctx:
+    if not ctx and s.get("ext_idx") is not None and rel(s["ext_idx"]) >= 0:
         ex, ey = X(rel(s["ext_idx"])), Y(s["ext"])
         d.polygon(P(ex, ey + 4 * up, ex - 8, ey + 17 * up, ex + 8, ey + 17 * up), fill=PURPLE)
     line(L, H - B, PR, H - B, BORDER)
@@ -1469,19 +1482,28 @@ def ict_png(ch):
     # 標題列：方向色牌＋時間，右邊是風險和風報比
     kind = {"SETUP": "SETUP ", "TEST": "TEST "}.get(ch.get("tag") or "", "")
     badge = ("60M " if h1 else "") + ("VIEW " if ctx else kind) + f"{'LONG' if long else 'SHORT'}"
+    fill = RED if long else GREEN                              # 做多紅、做空綠
+    if now:
+        badge = f"NOW {'60M' if h1 else '5M'}"
+        fill = {"bull": RED, "bear": GREEN}.get(now["bias"], (90, 96, 112))
     bw = tw(badge, F_HEAD) + 30
-    d.rounded_rectangle(P(L, 16, L + bw, 56), radius=8 * K, fill=RED if long else GREEN)     # 做多紅、做空綠
+    d.rounded_rectangle(P(L, 16, L + bw, 56), radius=8 * K, fill=fill)
     text(L + 15, 20, badge, (255, 255, 255), F_HEAD, bold=True)
     when = f"{ch.get('day', '')} {s.get('when', '')}".strip()
     text(L + bw + 16, 22, when, TEXT, F_HEAD)
-    stats = [("RISK ", MUTED), (f"{s['risk']:.0f}", TEXT), ("    RR ", MUTED), (f"1:{s['rr']:g}", TEXT)]
+    stats = [(now["stage"], TEXT)] if now else [("RISK ", MUTED), (f"{s['risk']:.0f}", TEXT), ("    RR ", MUTED), (f"1:{s['rr']:g}", TEXT)]
     sx = W - 14 - sum(tw(a, F_HEAD) for a, _ in stats)
     for a, col in stats:
         text(sx, 22, a, col, F_HEAD)
         sx += tw(a, F_HEAD)
     lx, ly = L + 2, 74                                         # 圖例
     for kind, col, name in (("box", SKY, "FVG"), ("box", ORANGE, "OB"), ("tri", PURPLE, "SWEEP"), ("dash", GREY, "SWEPT"), ("dash", PURPLE, "MSS")):
-        if name == "OB" and not (zones and zones[0]["ob"] if ctx else s.get("ob")):
+        if now:
+            has = {"FVG": zones or blo is not None, "OB": (zones and zones[0]["ob"]) or s.get("ob"), "SWEEP": s.get("ext_idx") is not None,
+                   "SWEPT": s.get("pool") is not None, "MSS": s.get("pool") is not None}
+            if not has[name]:
+                continue
+        elif name == "OB" and not (zones and zones[0]["ob"] if ctx else s.get("ob")):
             continue
         if ctx and name not in ("FVG", "OB"):
             continue
@@ -2798,6 +2820,138 @@ def test_chart():
 
     threading.Thread(target=go, daemon=True).start()
     return ["🧪 測試圖傳送中", "假資料 不是訊號", "一分鐘內沒收到圖", "就截圖給我"]
+
+
+def _watch(x, d, price):
+    """等掃蕩時要盯的價位：現價這一側最近、還沒被掃的那一個"""
+    long = d == "long"
+    sw = x._c("FUT_ICT_SWEEP_MIN", 10)
+    c = [p for p in x._pools(d, x.n) if ((p["level"] - sw < price) if long else (p["level"] + sw > price))]
+    if not c:
+        return None
+    return max(c, key=lambda p: p["level"]) if long else min(c, key=lambda p: p["level"])
+
+
+def now_view(x, price):
+    """一套 ICT（5 分或 60 分）目前走到哪：回傳 (文字卡, 圖資料)"""
+    h1 = not x.HAS_H1
+    head = "【60分ICT】" if h1 else "【5分】"
+    if len(x.b5) < 20:
+        return [head, "K棒還不夠 無法判斷"], None
+    last = x.b5[-1]
+    price = last["c"] if price is None else price
+    bias = x.bias
+    setups = sorted((dict(v) for v in list(x.setups)), key=lambda v: v["stage"] != "armed")
+    live = [dict(v) for v in list(x.live)]
+    s = setups[0] if setups else None
+    L = [head, f"60分{'偏多' if bias == 'bull' else '偏空'}" if bias else "60分方向 還不明"]
+    tags = [(price, "NOW")]
+    zones, draw, stage = [], None, "NO BIAS"
+    for v in setups:
+        long = v["dir"] == "long"
+        side = "做多" if long else "做空"
+        if v["stage"] == "armed":
+            L += [f"④ {side} 等回到進場價", f"　進場 {f0(v['entry'])}", f"　還差 {abs(price - v['entry']):.0f} 點",
+                  f"　出場價 {f0(v['stop'])}", f"　目標價 {f0(v['target'])}", *(["⚠️ 風險偏大 自己判斷"] if v.get("wide") else [])]
+        elif v.get("mss_idx") is None:
+            left = max(x._c("FUT_ICT_MSS_BARS", 12) - (x.n - 1 - v["sweep_idx"]), 0)
+            L += [f"② {side} 掃蕩完 等MSS", f"　掃到 {f0(v['ext'])}", f"　收盤要{'站上' if long else '跌破'} {f0(v['ref'])}", f"　剩 {left} 根K"]
+        else:
+            L += [f"③ {side} MSS過了", "　等 FVG 出現"]
+    if s:
+        long = s["dir"] == "long"
+        if s["stage"] == "armed":
+            stage, draw = "4/4 WAIT ENTRY", s
+            names = (("FVG HIGH", s["fvg"][1]), ("FVG LOW", s["fvg"][0]))
+            tags += [(s["stop"], "STOP"), (s["ext"], "SWEEP"), (s["target"], "TARGET")] + [(v, k) for k, v in names]
+            if not any(abs(s["entry"] - v) < 0.5 for _, v in names):
+                tags.append((s["entry"], "ENTRY"))
+        else:
+            stage = "2/4 WAIT MSS" if s.get("mss_idx") is None else "3/4 WAIT FVG"
+            draw = {k: v for k, v in s.items() if k not in ("entry", "stop", "target", "fvg", "ob")}
+            tags += [(s["ext"], "SWEEP"), (s["ref"], "MSS")]
+    if live:
+        v = live[-1]
+        L += [f"⑤ 進場後盯單 {len(live)}筆", f"　{'做多' if v['dir'] == 'long' else '做空'} {f0(v['entry'])}",
+              f"　出場價 {f0(v['stop'])}", f"　目標價 {f0(v['target'])}"]
+        if not s:
+            stage, draw = "IN TRADE", {"entry": v["entry"], "stop": v["stop"], "target": v["target"]}
+            tags += [(v["entry"], "ENTRY"), (v["stop"], "STOP"), (v["target"], "TARGET")]
+    if not s and not live:
+        if not bias:
+            L.append("方向明確前不找進場")
+        else:
+            d = "long" if bias == "bull" else "short"
+            long = d == "long"
+            p = _watch(x, d, price)
+            stage = "1/4 WAIT SWEEP"
+            L.append(f"① {'做多' if long else '做空'} 等掃蕩")
+            if p:
+                sw = x._c("FUT_ICT_SWEEP_MIN", 10)
+                trig = p["level"] - sw if long else p["level"] + sw
+                L += [f"　盯 {f0(p['level'])}", f"　{p['label']}", f"　{'跌到' if long else '漲到'} {f0(trig)} 才算"]
+                tags.append((p["level"], "WATCH"))
+            else:
+                L.append("　目前沒有可盯的價位")
+    if h1 and bias and not (draw and draw.get("fvg")):
+        zones = sorted(x.zones("long" if bias == "bull" else "short"), key=lambda z: abs((z["lo"] + z["hi"]) / 2 - price))[:3]
+    if h1:                                                     # 圖的範圍：60分看最近 70 根
+        first = x.n - _cfg("FUT_H1_CHART_BARS", 70)
+    else:                                                      # 5分看整個盤，剛開盤時至少 60 根
+        first = x.n - 1
+        while first > x.base and (x._bar(first - 1)["day"], x._bar(first - 1)["sess"]) == (last["day"], last["sess"]):
+            first -= 1
+        first = min(first, x.n - 60)
+    if draw and draw.get("ext_idx") is not None:
+        first = min(first, draw["ext_idx"] - 20)
+    w0 = max(x.base, first)
+    bars = [dict(b) for b in x.b5[w0 - x.base:]]
+    day = (x.parent.b5[-1] if h1 else last)["day"]
+    ch = {"now": {"tags": tags, "stage": stage, "bias": bias}, "setup": draw, "start": w0, "bars": bars, "zones": zones,
+          "tf": 60 if h1 else 5, "day": day, "tag": "", "gaps": [] if h1 else find_gaps(bars, x.official),
+          "title": f"{'60分ICT' if h1 else '5分'} 現況圖　{day}"}
+    return L, ch
+
+
+def now_chart():
+    """「期貨→現況圖」：用真實 K 棒畫出目前走到哪一步（不發訊號、不改任何狀態）"""
+    r = RUNNER
+    if r is None:
+        return ["掃蕩提醒還沒啟動", "請稍後再按一次"]
+    now = datetime.now(TZ)
+    x = r.eng.ict
+    if len(x.b5) < 20:
+        return ["歷史K棒還沒載入", "過幾分鐘再按一次"]
+    open_ = G.session_of(now) is not None
+    price = r.last_q.get("last") if open_ and r.last_q else None
+    last = x.b5[-1]
+    head = "現價" if price is not None else "最後一根收"
+    price = last["c"] if price is None else price             # 5分、60分兩張圖用同一個價格
+    L = [f"📷 現況 {now:%H:%M}", f"{head} {f0(price)}", f"5分K到 {_hm(last['t'])} 那根"]
+    charts = []
+    for part in (x, x.h1):
+        if part is None:
+            continue
+        try:
+            lines, ch = now_view(part, price)
+        except Exception as e:
+            print("現況圖判讀失敗：", repr(e)[:120], flush=True)
+            lines, ch = ["⚠️ 這部分讀取失敗", "請再按一次"], None
+        L += ["", *lines]
+        if ch:
+            charts.append(ch)
+
+    def go():
+        for ch in charts:
+            try:
+                if r.photo(ict_png(ch), ch["title"]) is False:
+                    r._tell(["⚠️ 現況圖沒傳出去", "請看 Render Logs"])
+            except Exception as e:
+                print("現況圖失敗：", repr(e)[:120], flush=True)
+                r._tell(["⚠️ 現況圖失敗", repr(e)[:20]])
+
+    threading.Thread(target=go, daemon=True).start()
+    return L + ["", "圖片稍後傳到"] if charts else L
 
 
 def status_lines():
