@@ -502,7 +502,7 @@ def _frac(bars, i, n, hi):
 
 # ───────────── 5分K 存檔（重啟後接回來）─────────────
 BARS_NAME, BARS_BRANCH = "bars_5m.json", "bot-data"       # 存到獨立分支，不動 main（不影響網頁版與排程）
-BARS_KEEP = 600
+BARS_KEEP = 2400
 _BAR_F = ("day", "sess", "t", "o", "h", "l", "c", "v")
 
 
@@ -618,6 +618,12 @@ class BarStore:
 
 
 class Ict:
+    NAME = "ICT"
+    HAS_H1 = True                          # 5 分這套底下再掛一套 60 分的
+
+    def _c(self, name, default):
+        return _cfg(name, default)
+
     def __init__(self, eng):
         self.eng = eng
         self.b5 = []                      # 所有已完成的 5分K（跨盤；最舊的會被丟掉，base＝已丟掉幾根）
@@ -633,6 +639,9 @@ class Ict:
         self.charts = []                  # 發出訊號時順便存下來的圖資料，Runner 會取走去畫圖、傳 Telegram
         self.notes = []                   # 收盤時才作廢的預備通知，Runner 會取走傳出去
         self.official = frozenset()       # 哪些 5分K 來自期交所檔案（完整資料）
+        self._live = False                # False＝暖機（只記資料，不判斷）
+        self._out60 = []                  # 60 分那套剛發出的通知
+        self.h1 = Ict60(eng, self) if self.HAS_H1 and _cfg("FUT_H1_ON", True) else None
 
     # ── 資料進來 ──
     def _bar(self, i):
@@ -649,15 +658,15 @@ class Ict:
             return False
         self.seen.add(key)
         self.b5.append({k: bar[k] for k in ("day", "sess", "t", "o", "h", "l", "c")} | {"v": bar.get("v")})
-        if len(self.b5) > 2400:
-            cut = 1200
+        if len(self.b5) > 4000:
+            cut = 2000
             self.b5, self.base = self.b5[cut:], self.base + cut
             for side in self.sw5.values():
                 side[:] = [s for s in side if s["idx"] >= self.base]
             if len(self.seen) > 6000:
                 self.seen = {(b["day"], b["sess"], b["t"]) for b in self.b5}
         self._h60(bar)
-        n = _cfg("FUT_ICT_N", 2)
+        n = self._c("FUT_ICT_N", 2)
         i = self.n - 1 - n
         if i - n >= self.base:
             if _frac(self.b5, i - self.base, n, True):
@@ -682,11 +691,12 @@ class Ict:
     def _close60(self):
         if self.cur60 is None:
             return
-        self.b60.append(self.cur60)
+        done = self.cur60
+        self.b60.append(done)
         self.cur60 = None
         if len(self.b60) > 600:
             self.b60, self.base60 = self.b60[300:], self.base60 + 300
-        h, n = self.b60, _cfg("FUT_ICT_HTF_N", 1)
+        h, n = self.b60, self._c("FUT_ICT_HTF_N", 1)
         k = len(h) - 1                                           # 本地編號；轉折的 idx 用絕對編號（k + base60）
         i = k - n
         if i >= n:
@@ -694,7 +704,7 @@ class Ict:
                 self.sw60["hi"].append({"idx": i + self.base60, "level": h[i]["h"], "t": h[i]["t"], "broken": False})
             if _frac(h, i, n, False):
                 self.sw60["lo"].append({"idx": i + self.base60, "level": h[i]["l"], "t": h[i]["t"], "broken": False})
-        age = _cfg("FUT_ICT_HTF_AGE", 60)
+        age = self._c("FUT_ICT_HTF_AGE", 60)
         for side in self.sw60.values():                          # 太舊的轉折不再當結構
             side[:] = [s for s in side if k + self.base60 - s["idx"] <= age][-12:]
         c, o = h[k]["c"], h[k]["o"]
@@ -708,6 +718,25 @@ class Ict:
             self.bias, self.bias_lv, self.bias_t = "bull", max(s["level"] for s in up), h[k]["t"]
         elif dn:
             self.bias, self.bias_lv, self.bias_t = "bear", min(s["level"] for s in dn), h[k]["t"]
+        self._on60(done)
+
+    def _on60(self, c):
+        """一根 60 分K 完成 → 交給 60 分那套 ICT"""
+        if self.h1 is None:
+            return
+        bar = {"day": c["key"][0], "sess": c["key"][1], "t": c["t"], "o": c["o"], "h": c["h"], "l": c["l"], "c": c["c"], "v": c.get("v")}
+        if self._live:
+            self._out60 += self.h1.on_bar(bar)
+        else:
+            self.h1.ingest(bar)
+
+    def _drain_h1(self):
+        """把 60 分那套的通知和圖併進來，Runner 只要看這一邊"""
+        out, self._out60 = self._out60, []
+        if self.h1 is not None:
+            self.charts += self.h1.charts
+            self.h1.charts = []
+        return out
 
     def warm(self, bars):
         """機器人剛啟動：用期交所逐筆檔組出的歷史 5分K 把 60 分K 方向先算好（不發任何提醒）"""
@@ -727,22 +756,30 @@ class Ict:
         new = Ict(self.eng)
         new.official = off
         new.warm(bars)
-        pos = {bar_key(b): new.base + i for i, b in enumerate(new.b5)}
-        mv = lambda i: pos.get(bar_key(self.b5[i - self.base]), new.base) if self.base <= i < self.n else new.base
-        for st in self.setups:
+        new._carry(self)
+        if new.h1 is not None and self.h1 is not None:
+            new.h1._carry(self.h1)
+        new.charts, new.notes, new._live = self.charts, self.notes, self._live
+        return new
+
+    def _carry(self, old):
+        """重算之後，把舊的進行中設定、已發出的單、用掉的流動性接過來（編號換成新的）"""
+        pos = {bar_key(b): self.base + i for i, b in enumerate(self.b5)}
+        mv = lambda i: pos.get(bar_key(old.b5[i - old.base]), self.base) if old.base <= i < old.n else self.base
+        self.setups = []
+        for st in old.setups:
             st = dict(st)
             for k in ("sweep_idx", "ext_idx", "armed_idx", "mss_idx", "fvg_idx", "pool_idx"):
                 if st.get(k) is not None:
                     st[k] = mv(st[k])
             if st.get("ob"):
                 st["ob"] = (st["ob"][0], st["ob"][1], mv(st["ob"][2]))
-            new.setups.append(st)
-        for side, lst in self.sw5.items():                       # 已經掃過的轉折維持「用掉了」
+            self.setups.append(st)
+        for side, lst in old.sw5.items():                        # 已經掃過的轉折維持「用掉了」
             used = {mv(x["idx"]) for x in lst if x["used"]}
-            for x in new.sw5[side]:
+            for x in self.sw5[side]:
                 x["used"] = x["idx"] in used
-        new.used, new.live, new.charts, new.notes = self.used, self.live, self.charts, self.notes
-        return new
+        self.used, self.live = old.used, old.live
 
     def gap_since(self, idx):
         """從第 idx 根到現在，中間有沒有缺資料"""
@@ -754,14 +791,16 @@ class Ict:
 
     def end_session(self):
         """一個盤結束：把組到一半的 60 分K 收掉；進行中的設定、還在盯的單都作廢（下一個盤重新來）"""
+        self._live = True
         self._close60()
+        self.notes += self._drain_h1()
         self.notes += [self._cancel_card(s, "本盤收盤了") for s in self.setups if s.get("told")]
         self.setups, self.live = [], []
 
     # ── 找流動性 ──
     def _pools(self, d, i):
         """可以被掃的流動性：d＝long 時是「低」（賣方流動性），short 時是「高」。回傳 [{level, label, t, sw／key}]"""
-        age = _cfg("FUT_ICT_POOL_AGE", 96)
+        age = self._c("FUT_ICT_POOL_AGE", 96)
         side = "lo" if d == "long" else "hi"
         out = [{"level": s["level"], "label": "5分波段" + ("低" if d == "long" else "高"), "t": s["t"], "sw": s}
                for s in self.sw5[side] if not s["used"] and i - s["idx"] <= age and i - s["idx"] >= 1]
@@ -777,7 +816,7 @@ class Ict:
 
     def _pivot_ref(self, d, ext_idx):
         """MSS 要突破的短線高（空單＝低）：掃蕩極點之前最近的一個 1 根轉折；找不到就用前 FUT_ICT_LOOK 根的最高（最低）"""
-        look = _cfg("FUT_ICT_LOOK", 12)
+        look = self._c("FUT_ICT_LOOK", 12)
         lo_i = max(self.base, ext_idx - look)
         hi_ = d == "long"
         for j in range(ext_idx - 1, lo_i, -1):
@@ -797,7 +836,7 @@ class Ict:
 
     def _gap(self, d, ext_idx, now_idx):
         """從掃蕩極點那根開始到現在，第一個 FVG：做多＝第 3 根的最低 > 第 1 根的最高。回傳 (下緣, 上緣, 第3根編號)"""
-        mn = _cfg("FUT_ICT_FVG_MIN", 10)
+        mn = self._c("FUT_ICT_FVG_MIN", 10)
         for k in range(max(ext_idx + 1, self.base + 2), now_idx + 1):
             if k - 2 < ext_idx - 1:
                 continue
@@ -819,21 +858,25 @@ class Ict:
     # ── 每根 5分K ──
     def on_bar(self, bar):
         out = []
+        self._live = True
         if not self.ingest(bar):
             return out
         i = self.n - 1
         out += self._track_live(bar)
         self._detect(bar, i)
         out += self._advance(bar, i)
+        if self.h1 is not None:
+            out += self.h1._track_live(bar)                      # 60 分單的出場價／目標價用 5分K 盯，不用等整點
+        out += self._drain_h1()
         return out
 
     def _need_bias(self, d):
-        if not _cfg("FUT_ICT_HTF_STRICT", True):
+        if not self._c("FUT_ICT_HTF_STRICT", True):
             return True
         return self.bias == ("bull" if d == "long" else "bear")
 
     def _detect(self, bar, i):
-        sw = _cfg("FUT_ICT_SWEEP_MIN", 10)
+        sw = self._c("FUT_ICT_SWEEP_MIN", 10)
         for d in ("long", "short"):
             if not self._need_bias(d) or any(s["dir"] == d for s in self.setups):
                 continue
@@ -865,7 +908,7 @@ class Ict:
                     out.append(self._cancel_card(s, "60分方向變了"))
                 continue                                         # 60 分方向翻了：作廢
             if s["stage"] == "swept":
-                if i - s["sweep_idx"] > _cfg("FUT_ICT_MSS_BARS", 12):
+                if i - s["sweep_idx"] > self._c("FUT_ICT_MSS_BARS", 12):
                     continue
                 if i > s["ext_idx"] and ((bar["l"] < s["ext"]) if long else (bar["h"] > s["ext"])):
                     s["ext"], s["ext_t"], s["ext_idx"] = (bar["l"] if long else bar["h"]), bar["t"], i       # 又創新低（高）：結構重來
@@ -878,19 +921,19 @@ class Ict:
                 if s["mss_idx"] is not None:
                     g = self._gap(d, s["ext_idx"], i)
                     if g is None:
-                        if i - s["mss_idx"] > _cfg("FUT_ICT_FVG_WAIT", 3):
+                        if i - s["mss_idx"] > self._c("FUT_ICT_FVG_WAIT", 3):
                             continue                              # 站回去了但沒有位移缺口：力道不夠，不做
                     else:
                         if not self._arm(s, g, i):
                             continue
                         s["armed_t"] = bar["t"]
-                        if _cfg("FUT_ICT_PREP", True):
+                        if self._c("FUT_ICT_PREP", True):
                             s["told"] = True
                             out.append(self._prep(s, bar))
                 keep.append(s)
                 continue
             # armed：等價格回到進場價
-            if i - s["armed_idx"] > _cfg("FUT_ICT_ENTRY_BARS", 24):
+            if i - s["armed_idx"] > self._c("FUT_ICT_ENTRY_BARS", 24):
                 if s.get("told"):
                     out.append(self._cancel_card(s, "太久沒回到進場價"))
                 continue
@@ -914,23 +957,23 @@ class Ict:
         d = s["dir"]
         long = d == "long"
         lo, hi, k = g
-        buf, rr = _cfg("FUT_ICT_STOP_BUF", 5), _cfg("FUT_ICT_RR", 3.0)
-        entry = (hi if long else lo) if _cfg("FUT_ICT_ENTRY", "top") == "top" else (lo + hi) / 2
+        buf, rr = self._c("FUT_ICT_STOP_BUF", 5), self._c("FUT_ICT_RR", 3.0)
+        entry = (hi if long else lo) if self._c("FUT_ICT_ENTRY", "top") == "top" else (lo + hi) / 2
         stop = s["ext"] - buf if long else s["ext"] + buf
         ob0 = self._ob(d, s["ext_idx"], k)
-        if _cfg("FUT_ICT_STOP", "sweep") == "ob" and ob0:      # 停損改放 OB 外面（比掃蕩外面近）；沒有 OB 就維持掃蕩外面
+        if self._c("FUT_ICT_STOP", "sweep") == "ob" and ob0:      # 停損改放 OB 外面（比掃蕩外面近）；沒有 OB 就維持掃蕩外面
             ob_stop = ob0[0] - buf if long else ob0[1] + buf
             if (ob_stop < entry) if long else (ob_stop > entry):
                 stop = max(ob_stop, stop) if long else min(ob_stop, stop)
         risk = abs(entry - stop)
         far = None                                               # 風險超過上限：照樣通知，另外給一個比較近的出場價讓使用者自己判斷
-        wide = risk > _cfg("FUT_ICT_RISK_MAX", 200)
+        wide = risk > self._c("FUT_ICT_RISK_MAX", 200)
         if wide:
             c1 = self._bar(k - 2)                                # 近的出場價＝FVG 第一根的最低（做空＝最高）外面
             near = c1["l"] - buf if long else c1["h"] + buf
-            if ((stop < near < entry) if long else (entry < near < stop)) and abs(entry - near) >= _cfg("FUT_ICT_RISK_MIN", 15):
+            if ((stop < near < entry) if long else (entry < near < stop)) and abs(entry - near) >= self._c("FUT_ICT_RISK_MIN", 15):
                 far, stop, risk = (stop, risk), near, abs(entry - near)
-        if risk < _cfg("FUT_ICT_RISK_MIN", 15):
+        if risk < self._c("FUT_ICT_RISK_MIN", 15):
             return False
         for j in range(k + 1, i + 1):                            # FVG 成形之後、站回去之前，價格已經回到進場價過了：這次回測已經過去，不追
             b = self._bar(j)
@@ -945,7 +988,7 @@ class Ict:
     def _target(self, long, entry, risk, rr, i):
         """目標價＝本盤到目前為止的最高（做多）／最低（做空）。離進場不到 1:1（或根本沒超過進場價）才退回固定 1:rr。
         回傳 (目標價, 幾R, 說明)"""
-        if _cfg("FUT_ICT_TARGET", "session") == "session":
+        if self._c("FUT_ICT_TARGET", "session") == "session":
             b = self._bar(i)
             key, j = (b["day"], b["sess"]), i
             best = b["h"] if long else b["l"]
@@ -982,14 +1025,18 @@ class Ict:
                 continue
             keep.append(s)
         self.setups = keep
+        if self.h1 is not None:
+            out += self.h1.on_tick(price, now)
+            out += self._drain_h1()
         return out
 
     # ── 預備／取消 ──
     def _prep(self, s, bar):
         """掃蕩＋MSS＋FVG 都到齊、還沒回到進場價：先通知，讓你有時間看圖"""
         long = s["dir"] == "long"
-        L = [f"👀 ICT 預備（做{'多' if long else '空'}）",
+        L = [f"👀 {self.NAME} 預備（做{'多' if long else '空'}）",
              "還沒進場 等價格回來",
+             *self._context_lines(s),
              *(["⚠️ 資料有缺口 請對圖"] if self.gap_since(self._from(s)) else []),
              f"掃 {s['label']} {f0(s['pool'])}",
              f"MSS {'站上' if long else '跌破'} {f0(s['ref'])}",
@@ -1003,6 +1050,7 @@ class Ict:
               *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
               f"風險 {s['risk']:.0f} 點"]
         self._chart(s, _hm(bar["t"]), "預備", "SETUP")
+        self._chart60(s, _hm(bar["t"]))
         return L
 
     def _wide_lines(self, s):
@@ -1012,19 +1060,19 @@ class Ict:
         if not s.get("far"):
             return ["⚠️ 風險偏大 自己判斷"]
         far, risk = s["far"]
-        return [f"　掃蕩外 {far:,.0f}（{risk:.0f}點）", f"⚠️ 掃蕩外超過{_cfg('FUT_ICT_RISK_MAX', 200):g}點", "　出場價改列近的", "　要不要進場自己判斷"]
+        return [f"　掃蕩外 {far:,.0f}（{risk:.0f}點）", f"⚠️ 掃蕩外超過{self._c('RISK_MAX', 200):g}點", "　出場價改列近的", "　要不要進場自己判斷"]
 
     def _cancel_card(self, s, why):
-        return ["✖ ICT 預備取消", f"做{'多' if s['dir'] == 'long' else '空'} 進場 {f0(s['entry'])}", why]
+        return [f"✖ {self.NAME} 預備取消", f"做{'多' if s['dir'] == 'long' else '空'} 進場 {f0(s['entry'])}", why]
 
     def _chart(self, s, when, name, tag):
-        if not _cfg("FUT_ICT_CHART", True):
+        if not self._c("FUT_ICT_CHART", True):
             return
         long = s["dir"] == "long"
         first = self.n - 1                                       # 這個盤的第一根：整段開盤時間都畫出來
         while first > self.base and (self._bar(first - 1)["day"], self._bar(first - 1)["sess"]) == (self._bar(first)["day"], self._bar(first)["sess"]):
             first -= 1
-        w0 = max(self.base, min(first, s["ext_idx"] - _cfg("FUT_ICT_CHART_PRE", 20)))   # 剛開盤時至少往前帶掃蕩前 20 根
+        w0 = max(self.base, min(first, s["ext_idx"] - self._c("FUT_ICT_CHART_PRE", 20)))   # 剛開盤時至少往前帶掃蕩前 20 根
         self.charts.append({"setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
                             "day": self.b5[-1]["day"], "tag": tag, "gaps": find_gaps(self.b5[w0 - self.base:], self.official),
                             "title": f"ICT {name} {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
@@ -1036,8 +1084,8 @@ class Ict:
         long = d == "long"
         liq = self._liquidity(long, s["entry"])
         tag = "結構向上" if long else "結構向下"
-        L = [f"{'🔺' if long else '🔻'} ICT {'做多' if long else '做空'}訊號",
-             f"60分{'偏多' if long else '偏空'} {tag}",
+        L = [f"{'🔺' if long else '🔻'} {self.NAME} {'做多' if long else '做空'}訊號",
+             *self._context_lines(s),
              *(["⚠️ 資料有缺口 請對圖"] if self.gap_since(self._from(s)) else []),
              f"掃 {s['label']} {f0(s['pool'])}"]
         L.append(f"　{'最低' if long else '最高'}到 {_at(s['ext'], s['ext_t'])}")
@@ -1055,16 +1103,53 @@ class Ict:
               f"風險 {s['risk']:.0f} 點"]
         if liq:
             L.append(f"{'上方高點' if long else '下方低點'} {_at(liq[0], liq[1])}")
-        j = self.eng.journal
+        j = self._journal()
         item = {"dir": "long" if long else "short", "name": f"ict_{bar['t']}", "level": s["pool"], "ext": s["stop"], "n": 0, "tier": "ICT",
-                "t": bar["t"], "lt": s["pool_t"], "ext_t": s["ext_t"], "trend": "順勢", "maxbars": _cfg("FUT_ICT_LOG_BARS", 48)}
+                "t": bar["t"], "lt": s["pool_t"], "ext_t": s["ext_t"], "trend": "順勢", "maxbars": self._c("FUT_ICT_LOG_BARS", 48)}
         if j:
             fake = dict(bar, c=s["entry"])
             j.opened(item, fake, None)
             j.confirmed(item, fake)
         self._chart(s, when, "訊號", "")
+        self._chart60(s, when)
         self.live.append({"dir": d, "entry": s["entry"], "stop": s["stop"], "target": s["target"], "rr": s["rr"], "age": 0})
         return L
+
+    def _journal(self):
+        return self.eng.journal
+
+    def _context_lines(self, s):
+        """60 分方向的依據，和進場價有沒有落在 60 分的缺口／訂單塊裡"""
+        long = s["dir"] == "long"
+        L = [f"60分{'偏多' if long else '偏空'} 結構向{'上' if long else '下'}"]
+        if self.bias_lv is not None:
+            L.append(f"　{'站上' if long else '跌破'} {_at(self.bias_lv, self.bias_t)}")
+        if self.h1 is None or len(self.h1.b5) < 20:
+            return L + ["　60分K還不夠 無法比對"]
+        e = s["entry"]
+        zones = self.h1.zones(s["dir"])
+        hit = [z for z in zones if z["lo"] <= e <= z["hi"]]
+        if hit:
+            L += ["✅ 進場在 60分 FVG 裡", f"　{f0(hit[0]['lo'])}～{f0(hit[0]['hi'])}"]
+        elif any(z["ob"] and z["ob"][0] <= e <= z["ob"][1] for z in zones):
+            ob = next(z["ob"] for z in zones if z["ob"] and z["ob"][0] <= e <= z["ob"][1])
+            L += ["✅ 進場在 60分 OB 裡", f"　{f0(ob[0])}～{f0(ob[1])}"]
+        else:
+            L.append("進場不在 60分 FVG／OB")
+        return L
+
+    def _chart60(self, s, when):
+        """5 分訊號多附一張 60 分K 圖：缺口、訂單塊，加上這次的進場／出場價／目標價"""
+        if not _cfg("FUT_ICT_CHART", True) or self.h1 is None or len(self.h1.b5) < 20:
+            return
+        h = self.h1
+        w0 = max(0, len(h.b5) - _cfg("FUT_H1_CHART_BARS", 70))
+        long = s["dir"] == "long"
+        e = s["entry"]
+        zones = sorted(h.zones(s["dir"]), key=lambda z: abs((z["lo"] + z["hi"]) / 2 - e))[:3]
+        self.charts.append({"ctx": True, "tf": 60, "setup": dict(s, when=when), "start": h.base + w0, "bars": [dict(b) for b in h.b5[w0:]],
+                            "zones": zones, "day": self.b5[-1]["day"], "tag": "", "gaps": [],
+                            "title": f"60分K 參考圖（{'做多' if long else '做空'}）　{self.b5[-1]['day']} {when}"})
 
     def _liquidity(self, long, entry):
         """進場價另一側最近、還沒被掃的 60 分轉折（做多＝上方的高、做空＝下方的低），給你看目標會碰到什麼"""
@@ -1075,16 +1160,20 @@ class Ict:
         s = min(c, key=lambda x: abs(x["level"] - entry))
         return s["level"], s["t"]
 
+    def _head(self, icon, long, what):
+        one = f"{icon} {self.NAME} {'做多' if long else '做空'} {what}"
+        return [one] if cells(one) <= 24 else [f"{icon} {self.NAME} {what}", "做多單" if long else "做空單"]
+
     def _track_live(self, bar):
         out, keep = [], []
         for v in self.live:
             long = v["dir"] == "long"
             v["age"] += 1
             if (bar["l"] <= v["stop"]) if long else (bar["h"] >= v["stop"]):
-                out.append([f"❌ ICT {'做多' if long else '做空'} 出場價到了", f"進場 {f0(v['entry'])}", f"出場價 {f0(v['stop'])}", "這單虧 1R"])
+                out.append([*self._head("❌", long, "出場價到了"), f"進場 {f0(v['entry'])}", f"出場價 {f0(v['stop'])}", "這單虧 1R"])
             elif (bar["h"] >= v["target"]) if long else (bar["l"] <= v["target"]):
-                out.append([f"🎯 ICT {'做多' if long else '做空'} 目標價到了", f"進場 {f0(v['entry'])}", f"目標價 {f0(v['target'])}", f"這單賺 {v['rr']:g}R"])
-            elif v["age"] < _cfg("FUT_ICT_LOG_BARS", 48):
+                out.append([*self._head("🎯", long, "目標價到了"), f"進場 {f0(v['entry'])}", f"目標價 {f0(v['target'])}", f"這單賺 {v['rr']:g}R"])
+            elif v["age"] < self._c("FUT_ICT_LOG_BARS", 48):
                 keep.append(v)
         self.live = keep
         return out
@@ -1104,8 +1193,112 @@ class Ict:
                 L += [f"等做{'多' if long else '空'}", f"　進場 {f0(s['entry'])}", f"　出場價 {f0(s['stop'])}"]
             else:
                 L += [f"{'掃低' if long else '掃高'}後等 MSS", f"　要{'站上' if long else '跌破'} {f0(s['ref'])}"]
+        if self.h1 is not None:
+            for s in self.h1.setups:
+                long = s["dir"] == "long"
+                if s["stage"] == "armed":
+                    L += [f"60分ICT 等做{'多' if long else '空'}", f"　進場 {f0(s['entry'])}", f"　出場價 {f0(s['stop'])}"]
+                else:
+                    L += [f"60分ICT {'掃低' if long else '掃高'}後", f"　要{'站上' if long else '跌破'} {f0(s['ref'])}"]
         return L
 
+
+class Ict60(Ict):
+    """同一套 ICT 判斷，但整個看 60 分K：b5 這裡裝的是 60 分K。跨盤有效，收盤不作廢"""
+    NAME = "60分ICT"
+    HAS_H1 = False
+    DEFAULTS = {"N": 2, "POOL_AGE": 60, "MSS_BARS": 8, "ENTRY_BARS": 24, "LOG_BARS": 576,   # LOG_BARS 用 5分K 算（約 48 小時）
+                "RISK_MAX": 500, "CHART_PRE": 20}
+
+    def __init__(self, eng, parent):
+        super().__init__(eng)
+        self.parent = parent
+
+    def _c(self, name, default):
+        k = name.replace("FUT_ICT_", "")
+        return _cfg("FUT_H1_" + k, self.DEFAULTS.get(k, _cfg(name, default)))
+
+    def _h60(self, bar):                                          # 收到的本來就是 60 分K：直接拿來算方向
+        self.cur60 = {"key": (bar["day"], bar["sess"], _sidx(bar) // 60), "t": bar["t"],
+                      "o": bar["o"], "h": bar["h"], "l": bar["l"], "c": bar["c"]}
+        self._close60()
+
+    def on_bar(self, bar):
+        if not self.ingest(bar):
+            return []
+        i = self.n - 1
+        self._detect(bar, i)
+        return self._advance(bar, i)
+
+    def _pools(self, d, i):
+        """只用 60 分的波段高低；中間已經被走過的不算"""
+        age, sw = self._c("FUT_ICT_POOL_AGE", 60), self._c("FUT_ICT_SWEEP_MIN", 10)
+        long = d == "long"
+        out = []
+        for s in self.sw5["lo" if long else "hi"]:
+            if s["used"] or not (1 <= i - s["idx"] <= age):
+                continue
+            seg = (self._bar(j) for j in range(max(s["idx"] + 1, self.base), i))
+            if any((b["l"] <= s["level"] - sw) if long else (b["h"] >= s["level"] + sw) for b in seg):
+                continue
+            out.append({"level": s["level"], "label": "60分波段" + ("低" if long else "高"), "t": s["t"], "sw": s})
+        return out
+
+    def _target(self, long, entry, risk, rr, i):
+        n = self._c("FUT_ICT_TARGET_BARS", 40)
+        seg = [self._bar(j) for j in range(max(self.base, i - n + 1), i + 1)]
+        best = max(b["h"] for b in seg) if long else min(b["l"] for b in seg)
+        gain = best - entry if long else entry - best
+        if gain >= risk:
+            return best, round(gain / risk, 1), "近40根60分高" if long else "近40根60分低"
+        return (entry + rr * risk if long else entry - rr * risk), rr, f"固定 1:{rr:g}"
+
+    def zones(self, d):
+        """還沒被完全補掉的 60 分 FVG（做多看下方支撐的缺口、做空反過來），每個附上它的 OB"""
+        long = d == "long"
+        mn = self._c("FUT_ICT_FVG_MIN", 10)
+        out = []
+        for k in range(max(2, len(self.b5) - 70), len(self.b5)):
+            a, c = self.b5[k - 2], self.b5[k]
+            lo, hi = (a["h"], c["l"]) if long else (c["h"], a["l"])
+            if hi - lo < mn:
+                continue
+            if any((b["l"] <= lo) if long else (b["h"] >= hi) for b in self.b5[k + 1:]):
+                continue
+            ob = self._ob(d, self.base + max(k - 8, 0), self.base + k)
+            out.append({"lo": lo, "hi": hi, "idx": self.base + k - 2, "ob": (ob[0], ob[1], ob[2]) if ob else None})
+        return out
+
+    def gap_since(self, idx):
+        """缺資料要看底下的 5分K"""
+        start = bar_order(self.b5[max(idx - self.base, 0)])
+        p = self.parent
+        return any(bar_order(p.b5[g]) > start for g in find_gaps(p.b5, p.official))
+
+    def _context_lines(self, s):
+        long = s["dir"] == "long"
+        L = ["週期 60分K（持有較久）", f"60分{'偏多' if long else '偏空'} 結構向{'上' if long else '下'}"]
+        if self.bias_lv is not None:
+            L.append(f"　{'站上' if long else '跌破'} {_at(self.bias_lv, self.bias_t)}")
+        return L
+
+    def _chart60(self, s, when):
+        pass
+
+    def _journal(self):
+        return None                                               # 不混進 5 分的掃蕩統計
+
+    def _chart(self, s, when, name, tag):
+        if not _cfg("FUT_ICT_CHART", True):
+            return
+        long = s["dir"] == "long"
+        w0 = max(self.base, min(self.n - _cfg("FUT_H1_CHART_BARS", 70), s["ext_idx"] - 20))
+        self.charts.append({"tf": 60, "setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
+                            "day": self.parent.b5[-1]["day"], "tag": tag, "gaps": [],
+                            "title": f"60分ICT {name} {'做多' if long else '做空'}　{self.parent.b5[-1]['day']} {when}"})
+
+    def end_session(self):
+        pass
 
 
 def _need_pillow():
@@ -1148,12 +1341,16 @@ def ict_png(ch):
     ORANGE, PURPLE, GREY = (245, 160, 60), (170, 130, 255), (160, 166, 180)
 
     e, st, tg = s["entry"], s["stop"], s["target"]
+    ctx, h1 = bool(ch.get("ctx")), ch.get("tf") == 60          # ctx＝5分訊號附的 60分參考圖
+    zones = ch.get("zones") or []
     blo, bhi = s["fvg"]
     n = len(bars)
     side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
     tags = [(st, RED, "STOP"), (s["ext"], (110, 80, 190), "SWEEP"), (bhi, BLUE, "FVG HIGH"), (blo, BLUE, "FVG LOW"), (tg, GREEN, "TARGET")]
     if side == "ENTRY":
         tags.append((e, BLUE, side))
+    if ctx:
+        tags = [(st, RED, "STOP"), (e, BLUE, "ENTRY"), (tg, GREEN, "TARGET")]
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     AXIS = int(max(probe.textlength(f"{name}  {v:,.0f}", font=F_TAG) for v, _, name in tags) / K) + 40   # 右側價格軸寬度
     L, T, B, ZONE = 14, 118, 48, 70
@@ -1161,8 +1358,8 @@ def ict_png(ch):
     W = max(1100, min(n * 9 + L + ZONE + AXIS, 1800))          # K 棒越多圖越寬（夜盤整段約 170 根）
     PR = W - AXIS                                              # 圖框右緣
     cw = (PR - L - ZONE) / n
-    lo_ = min(min(b["l"] for b in bars), st, tg, blo)
-    hi_ = max(max(b["h"] for b in bars), st, tg, bhi)
+    lo_ = min(min(b["l"] for b in bars), st, tg, *([blo] if not ctx else [z["lo"] for z in zones]))
+    hi_ = max(max(b["h"] for b in bars), st, tg, *([bhi] if not ctx else [z["hi"] for z in zones]))
     pad = max((hi_ - lo_) * 0.06, 1)
     lo_, hi_ = lo_ - pad, hi_ + pad
     X = lambda i: L + (i + 0.5) * cw
@@ -1194,9 +1391,12 @@ def ict_png(ch):
     for v in grid:
         line(L, Y(v), PR, Y(v), GRID)
     step, t_end = max(n // 8, 1), -99
-    for i in range(0, n, step):                                # 時間刻度
+    marks = list(range(0, n, step))
+    if h1:                                                     # 60分圖跨很多天：標日期（每個交易日第一根）
+        marks = [i for i in range(n) if i == 0 or bars[i]["day"] != bars[i - 1]["day"]]
+    for i in marks:                                            # 時間刻度
         line(X(i), T, X(i), H - B, GRID)
-        hm = _hm(bars[i]["t"])
+        hm = bars[i]["day"][5:].replace("-", "/") if h1 else _hm(bars[i]["t"])
         tx = max(X(i) - tw(hm, F_AXIS) / 2, L)
         if tx >= t_end + 16:                                   # 跟前一個時間太擠就不寫
             text(tx, H - B + 10, hm, MUTED, F_AXIS)
@@ -1205,15 +1405,21 @@ def ict_png(ch):
     # 色塊：FVG、OB（到現在這根）、風險／報酬（最後一根右邊）
     end = X(n - 1) + cw / 2
     rx1 = end + ZONE
-    fx0 = X(rel(s["fvg_idx"])) - cw / 2
-    if s.get("ob"):
+    fx0 = 0 if ctx else X(rel(s["fvg_idx"])) - cw / 2
+    for k, z in enumerate(zones):                              # 參考圖：60分缺口（最靠近進場價的那個再畫它的 OB）
+        if k == 0 and z["ob"]:
+            shade(max(X(rel(z["ob"][2])) - cw / 2, L), Y(z["ob"][1]), end, Y(z["ob"][0]), ORANGE, 45, 140)
+        shade(max(X(rel(z["idx"])) - cw / 2, L), Y(z["hi"]), end, Y(z["lo"]), SKY, 55, 160)
+    if s.get("ob") and not ctx:
         shade(X(rel(s["ob"][2])) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0]), ORANGE, 52, 150)
-    shade(fx0, Y(bhi), end, Y(blo), SKY, 55, 160)
+    if not ctx:
+        shade(fx0, Y(bhi), end, Y(blo), SKY, 55, 160)
     shade(end, Y(e), rx1, Y(st), UP, 62)
     shade(end, Y(e), rx1, Y(tg), DN, 52)
     d = ImageDraw.Draw(img)
-    dash(Y(s["pool"]), L, rx1, GREY, 9, 7)                     # 被掃的價位
-    dash(Y(s["ref"]), X(max(rel(s["sweep_idx"]) - 10, 0)), rx1, PURPLE, 3, 4)     # MSS
+    if not ctx:
+        dash(Y(s["pool"]), L, rx1, GREY, 9, 7)                 # 被掃的價位
+        dash(Y(s["ref"]), X(max(rel(s["sweep_idx"]) - 10, 0)), rx1, PURPLE, 3, 4)     # MSS
     # 五個價位的線：色塊內是亮線，往右到價格軸是淡虛線
     for v, col, name in tags:
         if name.startswith("FVG"):
@@ -1234,8 +1440,10 @@ def ict_png(ch):
             line(gx, y, gx, min(y + 6, H - B), ORANGE, 2)
         text(gx + 4, H - B - 32, "GAP", ORANGE, F_AXIS)
     # 掃蕩極點三角形
-    ex, ey, up = X(rel(s["ext_idx"])), Y(s["ext"]), 1 if long else -1
-    d.polygon(P(ex, ey + 4 * up, ex - 8, ey + 17 * up, ex + 8, ey + 17 * up), fill=PURPLE)
+    up = 1 if long else -1
+    if not ctx:
+        ex, ey = X(rel(s["ext_idx"])), Y(s["ext"])
+        d.polygon(P(ex, ey + 4 * up, ex - 8, ey + 17 * up, ex + 8, ey + 17 * up), fill=PURPLE)
     line(L, H - B, PR, H - B, BORDER)
     line(PR, T, PR, H - B, BORDER)
 
@@ -1260,7 +1468,7 @@ def ict_png(ch):
 
     # 標題列：方向色牌＋時間，右邊是風險和風報比
     kind = {"SETUP": "SETUP ", "TEST": "TEST "}.get(ch.get("tag") or "", "")
-    badge = f"{kind}{'LONG' if long else 'SHORT'}"
+    badge = ("60M " if h1 else "") + ("VIEW " if ctx else kind) + f"{'LONG' if long else 'SHORT'}"
     bw = tw(badge, F_HEAD) + 30
     d.rounded_rectangle(P(L, 16, L + bw, 56), radius=8 * K, fill=RED if long else GREEN)     # 做多紅、做空綠
     text(L + 15, 20, badge, (255, 255, 255), F_HEAD, bold=True)
@@ -1273,7 +1481,9 @@ def ict_png(ch):
         sx += tw(a, F_HEAD)
     lx, ly = L + 2, 74                                         # 圖例
     for kind, col, name in (("box", SKY, "FVG"), ("box", ORANGE, "OB"), ("tri", PURPLE, "SWEEP"), ("dash", GREY, "SWEPT"), ("dash", PURPLE, "MSS")):
-        if name == "OB" and not s.get("ob"):
+        if name == "OB" and not (zones and zones[0]["ob"] if ctx else s.get("ob")):
+            continue
+        if ctx and name not in ("FVG", "OB"):
             continue
         if kind == "box":
             shade(lx, ly + 4, lx + 28, ly + 25, col, 80, 200)
@@ -1750,7 +1960,7 @@ def seed_bars(now, fetch=fetch_zip, files=2):
     一行一行讀、不把整個檔案放進記憶體；回傳照時間排好的 5分K 清單（跟 BarBuilder 的格式一樣）"""
     acc = {}                                      # {(到期月, 開始時間): [o, h, l, c, v, 第一筆時間, 最後一筆時間]}
     got, d = 0, now.date()
-    for _ in range(8):
+    for _ in range(max(8, files * 2)):
         if got >= files:
             break
         raw = fetch(d)
@@ -1847,6 +2057,7 @@ class Runner:
         self._saved_key = None                                  # 最後一次存檔時的最後一根
         self._t0, self._late = None, [3, 10]                    # 啟動時間；開機後第幾分鐘再讀一次存檔（接舊主機最後存的）
         self._fill_at, self._fill_box, self._filling = None, None, False
+        self._deep = False                                      # 60分用的長歷史抓過了沒
         self.bg = True                                          # 補缺口的下載放背景，不卡抓價
         self.warm_ok = False                                    # ICT 歷史 5分K 載入成功了沒（沒成功就沒有 60 分方向、發不出訊號）
         self._wm_at, self._wm_n = None, 0                       # 上次嘗試載入時間、已失敗幾次
@@ -1989,6 +2200,22 @@ class Runner:
             self.eng.ict = self.eng.ict.merged(official=box)
         if not self.warm_ok or self._filling:
             return
+        if not self._deep:                                      # 暖機成功後在背景多抓幾天，60分那套才夠看
+            self._deep = True
+            if self.seed_bars is seed_bars and self.eng.ict.h1 is not None and len(self.eng.ict.h1.b5) < _cfg("FUT_H1_WANT_BARS", 150):
+                self._filling, self._fill_at = True, now
+
+                def deep():
+                    try:
+                        self._fill_box = seed_bars(now, files=_cfg("FUT_H1_SEED_FILES", 10)) or None
+                        print(f"60分歷史：抓到 {len(self._fill_box or [])} 根 5分K", flush=True)
+                    except Exception as e:
+                        print("60分歷史抓取失敗：", repr(e)[:100], flush=True)
+                    finally:
+                        self._filling = False
+
+                threading.Thread(target=deep, daemon=True).start()
+                return
         if self._fill_at is None:
             self._fill_at = now                              # 剛開機已經抓過一次
         if (now - self._fill_at).total_seconds() < 3600 or not find_gaps(self.eng.ict.b5[-300:], self.eng.ict.official):
