@@ -1,6 +1,6 @@
 """futures_guard.py — 台指期風控提醒（只私訊管理者，不發群組）
 
-1. Telegram 按鈕「期貨」：開倉/加碼、平倉/減碼、部位、行情、修正價格（含改出場價/目標價）、掃蕩紀錄、上限設定、測試圖（部位由你輸入，機器人不會下單）
+1. Telegram 按鈕「期貨」：開倉/加碼、平倉/減碼、部位、行情、修正價格（含改出場價/目標價）、掃蕩紀錄、上限設定、測試圖、現況圖（部位由你輸入，機器人不會下單）
 2. 背景監控（Render，bot_server.py 啟動）：有部位時每 20 秒抓期交所報價，算已實現＋浮動損益
    - 單日虧損達上限 70% 提醒一次、達上限每 5 分鐘一直提醒
    - 部位超過上限（大台等值口數）提醒
@@ -649,7 +649,7 @@ def handle(cid, text, mid0, ctx):
         FG_S[cid] = {"flow": "menu"}
         S[cid] = {"flow": "fut"}
         TRACK[cid] = [mid0]
-        ask("📈 期貨\n要做什麼？", [["開倉/加碼", "平倉/減碼"], ["持倉部位", "行情訊息"], ["修正價格/部位", "掃蕩紀錄"], ["上限設定", "測試圖"]])
+        ask("📈 期貨\n要做什麼？", [["開倉/加碼", "平倉/減碼"], ["持倉部位", "行情訊息"], ["修正價格/部位", "掃蕩紀錄"], ["上限設定", "測試圖"], ["現況圖"]])
         return True
 
     TRACK.setdefault(cid, []).append(mid0)
@@ -708,6 +708,12 @@ def handle(cid, text, mid0, ctx):
                 finish(SW.test_chart())
             except Exception as e:
                 finish(["測試圖暫時不能用", type(e).__name__])
+        elif t == "現況圖":                                                # 用真實 K 棒畫目前走到哪一步
+            try:
+                import futures_sweep as SW
+                finish(SW.now_chart())
+            except Exception as e:
+                finish(["現況圖暫時不能用", type(e).__name__])
         elif t == "掃蕩紀錄":                                              # 每次掃蕩提醒自動記錄，之後統計順勢／逆勢哪個好用
             try:
                 import futures_sweep as SW
@@ -715,7 +721,7 @@ def handle(cid, text, mid0, ctx):
             except Exception as e:
                 finish(["掃蕩紀錄暫時查不到", type(e).__name__])
         else:
-            ask("請按下面的按鈕", [["開倉/加碼", "平倉/減碼"], ["持倉部位", "行情訊息"], ["修正價格/部位", "掃蕩紀錄"], ["上限設定", "測試圖"]])
+            ask("請按下面的按鈕", [["開倉/加碼", "平倉/減碼"], ["持倉部位", "行情訊息"], ["修正價格/部位", "掃蕩紀錄"], ["上限設定", "測試圖"], ["現況圖"]])
         return True
 
     if flow == "open":
