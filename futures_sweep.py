@@ -2792,36 +2792,6 @@ def journal_lines():
     return j.lines()
 
 
-def _sample_chart():
-    """測試圖用的假資料（做空例子），只是確認圖片畫得出來、傳得到"""
-    path = [38300, 38330, 38310, 38350, 38380, 38340, 38370, 38400, 38390, 38430, 38470, 38420, 38360, 38290, 38230, 38250, 38280]
-    bars = [{"day": "TEST", "sess": "0", "t": 900 + i * 5 if i < 12 else 1000 + (i - 12) * 5, "o": o, "c": c,
-             "h": max(o, c) + 12, "l": min(o, c) - 12} for i, (o, c) in enumerate(zip(path, path[1:]))]
-    ext = max(b["h"] for b in bars)
-    s = {"dir": "short", "pool": 38412, "label": "", "sweep_idx": 9, "ext": ext, "ext_idx": 9, "ref": 38328, "fvg": (38302, 38348),
-         "fvg_idx": 11, "ob": (38420, 38455, 9), "entry": 38302, "stop": ext + 5, "target": 38302 - 3 * (ext + 5 - 38302),
-         "risk": ext + 5 - 38302, "rr": 3.0, "when": ""}
-    return {"setup": s, "start": 0, "bars": bars, "day": "", "tag": "TEST"}
-
-
-def test_chart():
-    """「期貨→測試圖」：傳一張假資料的圖，確認訊號圖傳得到"""
-    r = RUNNER
-    if r is None:
-        return ["掃蕩提醒還沒啟動", "請稍後再按一次"]
-
-    def go():
-        try:
-            if r.photo(ict_png(_sample_chart()), "ICT 測試圖（假資料，不是訊號）") is False:
-                r._tell(["⚠️ 測試圖沒傳出去", "請看 Render Logs"])
-        except Exception as e:
-            print("測試圖失敗：", repr(e)[:120], flush=True)
-            r._tell(["⚠️ 測試圖失敗", repr(e)[:20]])
-
-    threading.Thread(target=go, daemon=True).start()
-    return ["🧪 測試圖傳送中", "假資料 不是訊號", "一分鐘內沒收到圖", "就截圖給我"]
-
-
 def _watch(x, d, price):
     """等掃蕩時要盯的價位：現價這一側最近、還沒被掃的那一個"""
     long = d == "long"
@@ -2833,9 +2803,10 @@ def _watch(x, d, price):
 
 
 def now_view(x, price):
-    """一套 ICT（5 分或 60 分）目前走到哪：回傳 (文字卡, 圖資料)"""
+    """一套 ICT（5 分或 60 分）目前走到哪：回傳 (文字卡, 圖資料)。文字用白話，沒看過這套的人也看得懂"""
     h1 = not x.HAS_H1
-    head = "【60分ICT】" if h1 else "【5分】"
+    head = "【60分】" if h1 else "【5分】"
+    k = "60分K" if h1 else "5分K"
     if len(x.b5) < 20:
         return [head, "K棒還不夠 無法判斷"], None
     last = x.b5[-1]
@@ -2844,20 +2815,22 @@ def now_view(x, price):
     setups = sorted((dict(v) for v in list(x.setups)), key=lambda v: v["stage"] != "armed")
     live = [dict(v) for v in list(x.live)]
     s = setups[0] if setups else None
-    L = [head, f"60分{'偏多' if bias == 'bull' else '偏空'}" if bias else "60分方向 還不明"]
+    L = [head, {"bull": "大方向偏多 只找做多", "bear": "大方向偏空 只找做空"}.get(bias, "大方向還不明")]
     tags = [(price, "NOW")]
     zones, draw, stage = [], None, "NO BIAS"
     for v in setups:
         long = v["dir"] == "long"
-        side = "做多" if long else "做空"
         if v["stage"] == "armed":
-            L += [f"④ {side} 等回到進場價", f"　進場 {f0(v['entry'])}", f"　還差 {abs(price - v['entry']):.0f} 點",
+            L += ["第4步 等回到進場價", f"　進場 {f0(v['entry'])}", f"　現價還差 {abs(price - v['entry']):.0f} 點",
                   f"　出場價 {f0(v['stop'])}", f"　目標價 {f0(v['target'])}", *(["⚠️ 風險偏大 自己判斷"] if v.get("wide") else [])]
         elif v.get("mss_idx") is None:
             left = max(x._c("FUT_ICT_MSS_BARS", 12) - (x.n - 1 - v["sweep_idx"]), 0)
-            L += [f"② {side} 掃蕩完 等MSS", f"　掃到 {f0(v['ext'])}", f"　收盤要{'站上' if long else '跌破'} {f0(v['ref'])}", f"　剩 {left} 根K"]
+            L += [f"第2步 等{'漲' if long else '跌'}回確認", "　前低跌破了" if long else "　前高衝過了",
+                  f"　{'最低' if long else '最高'}到 {f0(v['ext'])}", f"　要有一根{k}",
+                  f"　收盤{'站上' if long else '跌破'} {f0(v['ref'])}", f"　剩 {left} 根沒做到就作廢"]
         else:
-            L += [f"③ {side} MSS過了", "　等 FVG 出現"]
+            L += ["第3步 等缺口出現", f"　{'漲回' if long else '跌回'}確認過了",
+                  f"　等急{'漲' if long else '跌'}留下缺口"]
     if s:
         long = s["dir"] == "long"
         if s["stage"] == "armed":
@@ -2872,27 +2845,27 @@ def now_view(x, price):
             tags += [(s["ext"], "SWEEP"), (s["ref"], "MSS")]
     if live:
         v = live[-1]
-        L += [f"⑤ 進場後盯單 {len(live)}筆", f"　{'做多' if v['dir'] == 'long' else '做空'} {f0(v['entry'])}",
+        L += [f"已進場 盯單中 {len(live)}筆", f"　{'做多' if v['dir'] == 'long' else '做空'} {f0(v['entry'])}",
               f"　出場價 {f0(v['stop'])}", f"　目標價 {f0(v['target'])}"]
         if not s:
             stage, draw = "IN TRADE", {"entry": v["entry"], "stop": v["stop"], "target": v["target"]}
             tags += [(v["entry"], "ENTRY"), (v["stop"], "STOP"), (v["target"], "TARGET")]
     if not s and not live:
         if not bias:
-            L.append("方向明確前不找進場")
+            L.append("　先不找進場")
         else:
             d = "long" if bias == "bull" else "short"
             long = d == "long"
             p = _watch(x, d, price)
             stage = "1/4 WAIT SWEEP"
-            L.append(f"① {'做多' if long else '做空'} 等掃蕩")
+            L.append(f"第1步 等{'跌破前低' if long else '衝過前高'}")
             if p:
                 sw = x._c("FUT_ICT_SWEEP_MIN", 10)
                 trig = p["level"] - sw if long else p["level"] + sw
-                L += [f"　盯 {f0(p['level'])}", f"　{p['label']}", f"　{'跌到' if long else '漲到'} {f0(trig)} 才算"]
+                L += [f"　{'跌到' if long else '漲到'} {f0(trig)} 才算", f"　（前{'低' if long else '高'}是 {f0(p['level'])}）"]
                 tags.append((p["level"], "WATCH"))
             else:
-                L.append("　目前沒有可盯的價位")
+                L.append("　目前沒有可等的價位")
     if h1 and bias and not (draw and draw.get("fvg")):
         zones = sorted(x.zones("long" if bias == "bull" else "short"), key=lambda z: abs((z["lo"] + z["hi"]) / 2 - price))[:3]
     if h1:                                                     # 圖的範圍：60分看最近 70 根
@@ -2914,14 +2887,15 @@ def now_view(x, price):
 
 
 def now_chart():
-    """「期貨→現況圖」：用真實 K 棒畫出目前走到哪一步（不發訊號、不改任何狀態）"""
+    """「期貨→現況圖」：用真實 K 棒畫出目前走到哪一步（不發訊號、不改任何狀態）。
+    回傳 (文字卡, 傳圖函式或 None)：呼叫端先送文字、再叫函式傳圖，順序才不會亂"""
     r = RUNNER
     if r is None:
-        return ["掃蕩提醒還沒啟動", "請稍後再按一次"]
+        return ["掃蕩提醒還沒啟動", "請稍後再按一次"], None
     now = datetime.now(TZ)
     x = r.eng.ict
     if len(x.b5) < 20:
-        return ["歷史K棒還沒載入", "過幾分鐘再按一次"]
+        return ["歷史K棒還沒載入", "過幾分鐘再按一次"], None
     open_ = G.session_of(now) is not None
     price = r.last_q.get("last") if open_ and r.last_q else None
     last = x.b5[-1]
@@ -2929,7 +2903,7 @@ def now_chart():
     price = last["c"] if price is None else price             # 5分、60分兩張圖用同一個價格
     L = [f"📷 現況 {now:%H:%M}", f"{head} {f0(price)}", f"5分K到 {_hm(last['t'])} 那根"]
     charts = []
-    for part in (x, x.h1):
+    for part in (x.h1, x):                                     # 先看大週期，再看 5 分
         if part is None:
             continue
         try:
@@ -2950,8 +2924,11 @@ def now_chart():
                 print("現況圖失敗：", repr(e)[:120], flush=True)
                 r._tell(["⚠️ 現況圖失敗", repr(e)[:20]])
 
-    threading.Thread(target=go, daemon=True).start()
-    return L + ["", "圖片稍後傳到"] if charts else L
+    L += ["", "── 四步怎麼看 ──", "1 價格衝過前高或前低", "2 收盤拉回來確認", "3 急走留下缺口", "4 回到缺口才進場",
+          "走完四步才會發訊號"]
+    if not charts:
+        return L, None
+    return L + ["", "圖片接著傳 60分→5分"], lambda: threading.Thread(target=go, daemon=True).start()
 
 
 def status_lines():
