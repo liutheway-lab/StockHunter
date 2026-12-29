@@ -923,7 +923,14 @@ class Ict:
             if (ob_stop < entry) if long else (ob_stop > entry):
                 stop = max(ob_stop, stop) if long else min(ob_stop, stop)
         risk = abs(entry - stop)
-        if risk < _cfg("FUT_ICT_RISK_MIN", 15) or risk > _cfg("FUT_ICT_RISK_MAX", 200):
+        far = None                                               # 風險超過上限：照樣通知，另外給一個比較近的出場價讓使用者自己判斷
+        wide = risk > _cfg("FUT_ICT_RISK_MAX", 200)
+        if wide:
+            c1 = self._bar(k - 2)                                # 近的出場價＝FVG 第一根的最低（做空＝最高）外面
+            near = c1["l"] - buf if long else c1["h"] + buf
+            if ((stop < near < entry) if long else (entry < near < stop)) and abs(entry - near) >= _cfg("FUT_ICT_RISK_MIN", 15):
+                far, stop, risk = (stop, risk), near, abs(entry - near)
+        if risk < _cfg("FUT_ICT_RISK_MIN", 15):
             return False
         for j in range(k + 1, i + 1):                            # FVG 成形之後、站回去之前，價格已經回到進場價過了：這次回測已經過去，不追
             b = self._bar(j)
@@ -932,7 +939,7 @@ class Ict:
         ob = self._ob(d, s["ext_idx"], k)
         target, rr, tsrc = self._target(long, entry, risk, rr, i)
         s.update(stage="armed", armed_idx=i, fvg=(lo, hi), fvg_idx=k - 2, entry=entry, stop=stop, risk=risk, ob=ob,
-                 target=target, rr=rr, tsrc=tsrc)
+                 target=target, rr=rr, tsrc=tsrc, wide=wide, far=far)
         return True
 
     def _target(self, long, entry, risk, rr, i):
@@ -991,11 +998,21 @@ class Ict:
             L.append(f"OB {f0(s['ob'][0])}～{f0(s['ob'][1])}")
         L += [f"進場 {f0(s['entry'])}",
               f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
+              *self._wide_lines(s),
               f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
               *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
               f"風險 {s['risk']:.0f} 點"]
         self._chart(s, _hm(bar["t"]), "預備", "SETUP")
         return L
+
+    def _wide_lines(self, s):
+        """風險超過上限的提醒。有近的出場價時，把原本掃蕩外面那個也列出來"""
+        if not s.get("wide"):
+            return []
+        if not s.get("far"):
+            return ["⚠️ 風險偏大 自己判斷"]
+        far, risk = s["far"]
+        return [f"　掃蕩外 {far:,.0f}（{risk:.0f}點）", f"⚠️ 掃蕩外超過{_cfg('FUT_ICT_RISK_MAX', 200):g}點", "　出場價改列近的", "　要不要進場自己判斷"]
 
     def _cancel_card(self, s, why):
         return ["✖ ICT 預備取消", f"做{'多' if s['dir'] == 'long' else '空'} 進場 {f0(s['entry'])}", why]
@@ -1032,6 +1049,7 @@ class Ict:
                 L.append("　與 FVG 重疊")
         L += [f"進場 {f0(s['entry'])}@{when}",
               f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
+              *self._wide_lines(s),
               f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
               *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
               f"風險 {s['risk']:.0f} 點"]
