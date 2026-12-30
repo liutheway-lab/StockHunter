@@ -479,7 +479,7 @@ class Journal:
 #   ① 流動性掃蕩：價格刺破前面的 5 分轉折低（高）、或上個交易日／今日全天／開盤30分的低（高）
 #   ② MSS／CHoCH：掃完之後，5 分K 收盤站上（跌破）掃蕩前最近的一個短線高（低）＝結構轉變
 #   ③ 位移留下 FVG（公允價值缺口）；訂單塊（Order Block）＝推動前最後一根反向 K 棒，當作加分的重疊區
-#   ④ 價格回到 FVG 的邊緣（預設上緣）＝進場；出場價放掃蕩極點外面，目標價＝本盤最低（做多＝本盤最高）；不到 1:1 改用 1:FUT_ICT_RR
+#   ④ 價格回到 FVG 的邊緣（預設上緣）＝進場；出場價放掃蕩極點外面，目標價＝前面還沒走到的波段低（做空）／波段高（做多）；不用固定倍數
 # 三樣（掃蕩＋MSS＋FVG）到齊、而且價格回到進場價的那一刻才發一則；之後只再報「出場價到了」或「目標到了」
 def _sidx(bar):
     """這根 5 分K 是這個盤的第幾分鐘（日盤從 08:45、夜盤從 15:00 起算）"""
@@ -682,9 +682,10 @@ class Ict:
             self._close60()
         c = self.cur60
         if c is None:
-            self.cur60 = {"key": key, "t": bar["t"], "o": bar["o"], "h": bar["h"], "l": bar["l"], "c": bar["c"]}
+            self.cur60 = {"key": key, "t": bar["t"], "o": bar["o"], "h": bar["h"], "l": bar["l"], "c": bar["c"], "v": bar.get("v")}
         else:
             c["h"], c["l"], c["c"] = max(c["h"], bar["h"]), min(c["l"], bar["l"]), bar["c"]
+            c["v"] = ((c.get("v") or 0) + (bar.get("v") or 0)) or None
         if s % 60 >= 55:
             self._close60()
 
@@ -941,7 +942,7 @@ class Ict:
                 keep.append(s)
                 continue
             dead = (bar["l"] <= s["stop"]) if long else (bar["h"] >= s["stop"])
-            ran = (bar["h"] >= s["target"]) if long else (bar["l"] <= s["target"])
+            ran = s["target"] is not None and ((bar["h"] >= s["target"]) if long else (bar["l"] <= s["target"]))
             if dead or ran:
                 if s.get("told"):
                     out.append(self._cancel_card(s, "價格越過出場價" if dead else "沒回測就到目標價"))
@@ -957,7 +958,7 @@ class Ict:
         d = s["dir"]
         long = d == "long"
         lo, hi, k = g
-        buf, rr = self._c("FUT_ICT_STOP_BUF", 5), self._c("FUT_ICT_RR", 3.0)
+        buf = self._c("FUT_ICT_STOP_BUF", 5)
         entry = (hi if long else lo) if self._c("FUT_ICT_ENTRY", "top") == "top" else (lo + hi) / 2
         stop = s["ext"] - buf if long else s["ext"] + buf
         ob0 = self._ob(d, s["ext_idx"], k)
@@ -980,28 +981,75 @@ class Ict:
             if (b["l"] <= entry) if long else (b["h"] >= entry):
                 return False
         ob = self._ob(d, s["ext_idx"], k)
-        target, rr, tsrc = self._target(long, entry, risk, rr, i)
+        target, rr, tsrc, tnear = self._target(long, entry, risk, i)
         s.update(stage="armed", armed_idx=i, fvg=(lo, hi), fvg_idx=k - 2, entry=entry, stop=stop, risk=risk, ob=ob,
-                 target=target, rr=rr, tsrc=tsrc, wide=wide, far=far)
+                 target=target, rr=rr, tsrc=tsrc, tnear=tnear, wide=wide, far=far)
         return True
 
-    def _target(self, long, entry, risk, rr, i):
-        """目標價＝本盤到目前為止的最高（做多）／最低（做空）。離進場不到 1:1（或根本沒超過進場價）才退回固定 1:rr。
-        回傳 (目標價, 幾R, 說明)"""
-        if self._c("FUT_ICT_TARGET", "session") == "session":
-            b = self._bar(i)
-            key, j = (b["day"], b["sess"]), i
-            best = b["h"] if long else b["l"]
-            while j > self.base:
-                p = self._bar(j - 1)
-                if (p["day"], p["sess"]) != key:
-                    break
-                best = max(best, p["h"]) if long else min(best, p["l"])
-                j -= 1
-            gain = best - entry if long else entry - best
-            if gain >= risk:
-                return best, round(gain / risk, 1), "本盤最高" if long else "本盤最低"
-        return (entry + rr * risk if long else entry - rr * risk), rr, f"固定 1:{rr:g}"
+    def _swing_target(self, long, entry, need, i):
+        """往回找「還沒被走到的波段高低點」當目標：做空＝前面的波段低、做多＝前面的波段高（停損聚集的地方）。
+        波段點＝左右各 FUT_ICT_TARGET_N 根都沒有比它更高／低；之後被碰過的不算。
+        回傳 (夠遠的最近一個, 途中太近的那一個)，每個是 (價位, K棒) 或 None"""
+        n = self._c("FUT_ICT_TARGET_N", 3)
+        key = "h" if long else "l"
+        more = (lambda a, b: a > b) if long else (lambda a, b: a < b)
+        seen, near = None, None                                   # seen＝j 之後走到過最遠的價
+        for j in range(i, self.base - 1, -1):
+            b = self._bar(j)
+            v = b[key]
+            fresh = seen is None or more(v, seen)
+            if fresh:
+                seen = v
+            if not fresh or j - n < self.base or j + n > i:
+                continue
+            if any(more(self._bar(k)[key], v) for k in range(j - n, j + n + 1)):
+                continue
+            gain = v - entry if long else entry - v
+            if gain <= 0:
+                continue
+            if gain >= need:
+                return (v, b), near
+            near = near or (v, b)
+        return None, near
+
+    def _extreme(self, long, i):
+        """找不到波段點時的備案：本盤到目前的最高（做多）／最低（做空）"""
+        b = self._bar(i)
+        key, j = (b["day"], b["sess"]), i
+        best = b["h"] if long else b["l"]
+        while j > self.base:
+            p = self._bar(j - 1)
+            if (p["day"], p["sess"]) != key:
+                break
+            best = max(best, p["h"]) if long else min(best, p["l"])
+            j -= 1
+        return best, "本盤最高" if long else "本盤最低"
+
+    def _target(self, long, entry, risk, i):
+        """回傳 (目標價, 幾R, 說明, 途中的大量價位)。沒有合理的點就回 None，不硬湊倍數"""
+        need = risk * self._c("FUT_ICT_TARGET_MIN_R", 1.0)          # 太近（賺的比賠的少）的先跳過
+        hit, near = self._swing_target(long, entry, need, i)
+        word = "高" if long else "低"
+        if hit:
+            level, b = hit
+            where = f"{b['day'][5:].replace('-', '/')}{'日盤' if b['sess'] == '0' else '夜盤'}"
+            src = f"{where} {_hm(b['t'])} 波段{word}"
+        else:
+            level, src = self._extreme(long, i)
+            if (level - entry if long else entry - level) < need:
+                level = src = None
+        rr = None if level is None else round(abs(level - entry) / risk, 1)
+        return level, rr, src, (near[0] if near else None)
+
+    def _target_lines(self, s):
+        word = "高" if s["dir"] == "long" else "低"
+        if s.get("target") is None:
+            L = ["目標價 沒有參考點", "　看盤自己決定"]
+        else:
+            L = [f"目標價 {f0(s['target'])}（1:{s['rr']:g}）", f"　{s['tsrc']}"]
+        if s.get("tnear") is not None:
+            L.append(f"　途中波段{word} {f0(s['tnear'])}")
+        return L
 
     def on_tick(self, price, now):
         """每次抓到報價（約 5 秒）：看有沒有哪個設定的價格回到進場價（不用等 5分K 收盤，慢 5 分鐘就沒用了）"""
@@ -1046,8 +1094,7 @@ class Ict:
         L += [f"進場 {f0(s['entry'])}",
               f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
               *self._wide_lines(s),
-              f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
-              *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
+              *self._target_lines(s),
               f"風險 {s['risk']:.0f} 點"]
         self._chart(s, _hm(bar["t"]), "預備", "SETUP")
         self._chart60(s, _hm(bar["t"]))
@@ -1065,6 +1112,17 @@ class Ict:
     def _cancel_card(self, s, why):
         return [f"✖ {self.NAME} 預備取消", f"做{'多' if s['dir'] == 'long' else '空'} 進場 {f0(s['entry'])}", why]
 
+    def _prev_first(self, s, w0, most=300):
+        """目標的前高／前低那一根如果在圖外，把起點往左移到看得到它"""
+        v = s.get("target")
+        if v is None:
+            return w0
+        key = "h" if v > s["entry"] else "l"                   # 目標在進場價上面＝做多
+        for j in range(self.n - 2, max(self.base, self.n - most) - 1, -1):
+            if abs(self._bar(j)[key] - v) < 0.5:
+                return max(self.base, min(w0, j - 6))
+        return w0
+
     def _chart(self, s, when, name, tag):
         if not self._c("FUT_ICT_CHART", True):
             return
@@ -1073,6 +1131,7 @@ class Ict:
         while first > self.base and (self._bar(first - 1)["day"], self._bar(first - 1)["sess"]) == (self._bar(first)["day"], self._bar(first)["sess"]):
             first -= 1
         w0 = max(self.base, min(first, s["ext_idx"] - self._c("FUT_ICT_CHART_PRE", 20)))   # 剛開盤時至少往前帶掃蕩前 20 根
+        w0 = self._prev_first(s, w0)
         self.charts.append({"setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
                             "day": self.b5[-1]["day"], "tag": tag, "gaps": find_gaps(self.b5[w0 - self.base:], self.official),
                             "title": f"ICT {name} {'做多' if long else '做空'}　{self.b5[-1]['day']} {when}"})
@@ -1098,8 +1157,7 @@ class Ict:
         L += [f"進場 {f0(s['entry'])}@{when}",
               f"出場價 {f0(s['stop'])} {'下' if long else '上'}",
               *self._wide_lines(s),
-              f"目標價 {f0(s['target'])}（1:{s['rr']:g}）",
-              *([f"　{s['tsrc']}"] if s.get("tsrc") else []),
+              *self._target_lines(s),
               f"風險 {s['risk']:.0f} 點"]
         if liq:
             L.append(f"{'上方高點' if long else '下方低點'} {_at(liq[0], liq[1])}")
@@ -1171,7 +1229,7 @@ class Ict:
             v["age"] += 1
             if (bar["l"] <= v["stop"]) if long else (bar["h"] >= v["stop"]):
                 out.append([*self._head("❌", long, "出場價到了"), f"進場 {f0(v['entry'])}", f"出場價 {f0(v['stop'])}", "這單虧 1R"])
-            elif (bar["h"] >= v["target"]) if long else (bar["l"] <= v["target"]):
+            elif v["target"] is not None and ((bar["h"] >= v["target"]) if long else (bar["l"] <= v["target"])):
                 out.append([*self._head("🎯", long, "目標價到了"), f"進場 {f0(v['entry'])}", f"目標價 {f0(v['target'])}", f"這單賺 {v['rr']:g}R"])
             elif v["age"] < self._c("FUT_ICT_LOG_BARS", 48):
                 keep.append(v)
@@ -1220,7 +1278,7 @@ class Ict60(Ict):
 
     def _h60(self, bar):                                          # 收到的本來就是 60 分K：直接拿來算方向
         self.cur60 = {"key": (bar["day"], bar["sess"], _sidx(bar) // 60), "t": bar["t"],
-                      "o": bar["o"], "h": bar["h"], "l": bar["l"], "c": bar["c"]}
+                      "o": bar["o"], "h": bar["h"], "l": bar["l"], "c": bar["c"], "v": bar.get("v")}
         self._close60()
 
     def on_bar(self, bar):
@@ -1244,14 +1302,10 @@ class Ict60(Ict):
             out.append({"level": s["level"], "label": "60分波段" + ("低" if long else "高"), "t": s["t"], "sw": s})
         return out
 
-    def _target(self, long, entry, risk, rr, i):
+    def _extreme(self, long, i):
         n = self._c("FUT_ICT_TARGET_BARS", 40)
         seg = [self._bar(j) for j in range(max(self.base, i - n + 1), i + 1)]
-        best = max(b["h"] for b in seg) if long else min(b["l"] for b in seg)
-        gain = best - entry if long else entry - best
-        if gain >= risk:
-            return best, round(gain / risk, 1), "近40根60分高" if long else "近40根60分低"
-        return (entry + rr * risk if long else entry - rr * risk), rr, f"固定 1:{rr:g}"
+        return (max(b["h"] for b in seg), "近40根60分高") if long else (min(b["l"] for b in seg), "近40根60分低")
 
     def zones(self, d):
         """還沒被完全補掉的 60 分 FVG（做多看下方支撐的缺口、做空反過來），每個附上它的 OB"""
@@ -1293,6 +1347,7 @@ class Ict60(Ict):
             return
         long = s["dir"] == "long"
         w0 = max(self.base, min(self.n - _cfg("FUT_H1_CHART_BARS", 70), s["ext_idx"] - 20))
+        w0 = self._prev_first(s, w0)
         self.charts.append({"tf": 60, "setup": dict(s, when=when), "start": w0, "bars": [dict(b) for b in self.b5[w0 - self.base:]],
                             "day": self.parent.b5[-1]["day"], "tag": tag, "gaps": [],
                             "title": f"60分ICT {name} {'做多' if long else '做空'}　{self.parent.b5[-1]['day']} {when}"})
@@ -1319,7 +1374,7 @@ def _need_pillow():
     import PIL  # noqa: F401  （還是沒有就丟 ImportError，由呼叫端通知）
 
 
-def ict_png(ch):
+def ict_png(ch, gutter=0):
     """把一張 ICT 訊號畫成圖（5 分K＋被掃價位＋MSS＋FVG＋OB＋進場／出場價／目標價），回傳 PNG 的 bytes。
     深色看盤樣式：價位標籤放在右側價格軸上，圖框內不放任何字，才不會擋到。
     用 Pillow 畫（很輕、不用裝 matplotlib），文字全部用英文數字：Render 的主機沒有中文字型，中文會變成方框"""
@@ -1342,35 +1397,69 @@ def ict_png(ch):
     ORANGE, PURPLE, GREY = (245, 160, 60), (170, 130, 255), (160, 166, 180)
 
     e, st, tg = s.get("entry"), s.get("stop"), s.get("target")
+    CO = {"STOP": (222, 52, 68), "TARGET": (14, 148, 102), "ENTRY": (236, 238, 244),     # 紅、綠、白
+          "FVG": (46, 118, 245), "OB": (232, 128, 24), "SWEEP": (146, 80, 224),          # 藍、橘、紫
+          "MSS": (244, 208, 52), "PREV": (232, 84, 166), "WATCH": (232, 84, 166),        # 黃、粉紅（前低／前高＝目標價）、粉紅（要盯的價位）
+          "NOW": (98, 106, 124)}
+    INK = lambda col: (20, 24, 34) if col in (CO["ENTRY"], CO["MSS"]) else (255, 255, 255)   # 淺底用深色字
     ctx, h1 = bool(ch.get("ctx")), ch.get("tf") == 60          # ctx＝5分訊號附的 60分參考圖
     zones = ch.get("zones") or []
+    OB_TAG = (184, 112, 28)
     blo, bhi = s.get("fvg") or (None, None)
     n = len(bars)
     if now:
         COL = {"NOW": (90, 96, 112), "WATCH": (176, 118, 30), "STOP": RED, "TARGET": GREEN, "ENTRY": BLUE,
-               "FVG HIGH": BLUE, "FVG LOW": BLUE, "SWEEP": (110, 80, 190), "MSS": (110, 80, 190)}
+               "FVG HIGH": BLUE, "FVG LOW": BLUE, "OB HIGH": OB_TAG, "OB LOW": OB_TAG, "SWEEP": (110, 80, 190), "MSS": (110, 80, 190)}
         tags = [(v, COL[name], name) for v, name in now["tags"]]
     else:
-        side = "FVG HIGH" if abs(e - bhi) < 0.5 else "FVG LOW" if abs(e - blo) < 0.5 else "ENTRY"     # 進場設在缺口中間時照舊叫 ENTRY
         tags = [(st, RED, "STOP"), (s["ext"], (110, 80, 190), "SWEEP"), (bhi, BLUE, "FVG HIGH"), (blo, BLUE, "FVG LOW"), (tg, GREEN, "TARGET")]
-        if side == "ENTRY":
-            tags.append((e, BLUE, side))
+        tags.append((e, BLUE, "ENTRY"))
         if ctx:
-            tags = [(st, RED, "STOP"), (e, BLUE, "ENTRY"), (tg, GREEN, "TARGET")]
+            tags = [(st, RED, "STOP"), (s["ext"], (110, 80, 190), "SWEEP"), (e, BLUE, "ENTRY"), (tg, GREEN, "TARGET")]
+            if zones:                                          # 60分圖跟 5分一樣標出缺口上下緣（最靠近進場價的那個）
+                tags += [(zones[0]["hi"], BLUE, "FVG HIGH"), (zones[0]["lo"], BLUE, "FVG LOW")]
+        ob = (zones[0]["ob"] if zones else None) if ctx else s.get("ob")
+        if ob:                                                 # 訂單塊上下緣也標價
+            tags += [(ob[1], OB_TAG, "OB HIGH"), (ob[0], OB_TAG, "OB LOW")]
+    if not ctx and s.get("ref") is not None and not any(t[2] == "MSS" for t in tags):
+        tags.append((s["ref"], None, "MSS"))
+    if tg is not None:                                         # 前低（做空）／前高（做多）＝獲利目標，箭頭指出是哪一根
+        tags.append((tg, None, "PREV"))
+    tags = [(v, CO[name.split()[0]], name) for v, _, name in tags if v is not None]    # 沒有目標價就不畫
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     AXIS = int(max(probe.textlength(f"{name}  {v:,.0f}", font=F_TAG) for v, _, name in tags) / K) + 40   # 右側價格軸寬度
+    # 結構價位（SWEEP／FVG／OB／MSS）放在圖內左邊的空白處，交易價位（進場／出場／目標／現價）放右側價格軸
+    struct = [t for t in tags if t[2].startswith(("SWEEP", "FVG", "OB ", "MSS", "PREV"))]
+    tags = [t for t in tags if t not in struct]
+    merged = []                                                # 一個區域一個標籤：FVG 下緣-上緣
+    for zone in ("FVG", "OB"):
+        pair = [t for t in struct if t[2].startswith(zone + " ")]
+        if pair:
+            lo_v, hi_v = min(t[0] for t in pair), max(t[0] for t in pair)
+            merged.append(((lo_v + hi_v) / 2, pair[0][1], f"{zone}  {lo_v:,.0f}-{hi_v:,.0f}", zone))
+    for v, col, name in struct:
+        if name == "SWEEP":                                    # 掃過去最遠的地方
+            merged.append((v, col, f"SWEEP {'LOW' if long else 'HIGH'}  {v:,.0f}", "SWEEP"))
+        elif name == "MSS":
+            merged.append((v, col, f"MSS  {v:,.0f}", "MSS"))
+        elif name == "PREV":                                   # 目標的前高（做多）／前低（做空）
+            merged.append((v, col, f"PREV {'HIGH' if long else 'LOW'}  {v:,.0f}", "PREV"))
+    notes = [m for m in merged if m[3] in ("SWEEP", "PREV")]   # 掃蕩點、前高低：不用標籤框，箭頭直接指到那根 K
+    struct = [m for m in merged if m not in notes]
     L, T, B, ZONE = 14, 118, 48, 70
+    HX = L                                                     # 標題列、圖例的左緣
     H = 820
-    W = max(1100, min(n * 9 + L + ZONE + AXIS, 1800))          # K 棒越多圖越寬（夜盤整段約 170 根）
+    W = max(1100, min(n * 9 + L + ZONE + AXIS, 1800)) + gutter   # K 棒越多圖越寬（夜盤整段約 170 根）
+    L += gutter                                                # gutter 只有圖內真的找不到空位時才用：加寬圖，K 棒不縮
     PR = W - AXIS                                              # 圖框右緣
     cw = (PR - L - ZONE) / n
     if now:
-        vals = [v for v, _, _ in tags] + [z[k] for z in zones for k in ("lo", "hi")]
+        vals = [t[0] for t in tags + struct + notes] + [z[k] for z in zones for k in ("lo", "hi")]
     else:
-        vals = [st, tg, *([blo, bhi] if not ctx else [z[k] for z in zones for k in ("lo", "hi")])]
+        vals = [t[0] for t in notes] + [v for v in [st, tg, *([blo, bhi] if not ctx else [z[k] for z in zones for k in ("lo", "hi")])] if v is not None]
     lo_ = min(min(b["l"] for b in bars), *vals)
     hi_ = max(max(b["h"] for b in bars), *vals)
-    pad = max((hi_ - lo_) * 0.06, 1)
+    pad = max((hi_ - lo_) * 0.09, 1)
     lo_, hi_ = lo_ - pad, hi_ + pad
     X = lambda i: L + (i + 0.5) * cw
     Y = lambda v: T + (hi_ - v) * (H - T - B) / (hi_ - lo_)
@@ -1392,7 +1481,7 @@ def ict_png(ch):
     def shade(x0, y0, x1, y1, col, alpha, edge=0):
         ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
         ImageDraw.Draw(ov).rectangle(P(x0, min(y0, y1), x1, max(y0, y1)), fill=col + (alpha,),
-                                     outline=col + (edge,) if edge else None, width=K)
+                                     outline=col + (edge,) if edge else None, width=2 * K)
         img.alpha_composite(ov)
 
     step_y = (hi_ - lo_) / 6                                   # 價格格線
@@ -1414,33 +1503,103 @@ def ict_png(ch):
 
     # 色塊：FVG、OB（到現在這根）、風險／報酬（最後一根右邊）
     end = X(n - 1) + cw / 2
-    rx1 = end + ZONE
+    rx0 = end
+    rx1 = rx0 + ZONE
     fx0 = X(max(rel(s["fvg_idx"]), 0)) - cw / 2 if blo is not None and not ctx else 0
     for k, z in enumerate(zones):                              # 參考圖：60分缺口（最靠近進場價的那個再畫它的 OB）
         if k == 0 and z["ob"]:
-            shade(max(X(rel(z["ob"][2])) - cw / 2, L), Y(z["ob"][1]), end, Y(z["ob"][0]), ORANGE, 45, 140)
-        shade(max(X(rel(z["idx"])) - cw / 2, L), Y(z["hi"]), end, Y(z["lo"]), SKY, 55, 160)
+            shade(max(X(rel(z["ob"][2])) - cw / 2, L), Y(z["ob"][1]), end, Y(z["ob"][0]), CO["OB"], 105, 255)
+        shade(max(X(rel(z["idx"])) - cw / 2, L), Y(z["hi"]), end, Y(z["lo"]), CO["FVG"], 105, 255)
     if s.get("ob") and not ctx:
-        shade(X(max(rel(s["ob"][2]), 0)) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0]), ORANGE, 52, 150)
+        shade(X(max(rel(s["ob"][2]), 0)) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0]), CO["OB"], 105, 255)
     if not ctx and blo is not None:
-        shade(fx0, Y(bhi), end, Y(blo), SKY, 55, 160)
+        shade(fx0, Y(bhi), end, Y(blo), CO["FVG"], 105, 255)
     if e is not None:
-        shade(end, Y(e), rx1, Y(st), UP, 62)
-        shade(end, Y(e), rx1, Y(tg), DN, 52)
+        shade(rx0, Y(e), rx1, Y(st), UP, 62)
+        if tg is not None:
+            shade(rx0, Y(e), rx1, Y(tg), DN, 52)
     d = ImageDraw.Draw(img)
-    if not ctx and s.get("pool") is not None:
-        dash(Y(s["pool"]), L, rx1, GREY, 9, 7)                 # 被掃的價位
-        dash(Y(s["ref"]), X(max(rel(s["sweep_idx"]) - 10, 0)), rx1, PURPLE, 3, 4)     # MSS
+    prev_at = []                                               # 形成前高／前低的那根
+    if tg is not None:
+        k_ = "h" if long else "l"
+        prev_at = [i for i in range(n - 1) if abs(bars[i][k_] - tg) < 0.5]
+        if prev_at:
+            dash(Y(tg), X(prev_at[-1]), rx0, CO["PREV"], 9, 5, 1.5)
+    if not ctx and s.get("ref") is not None and s.get("sweep_idx") is not None:
+        dash(Y(s["ref"]), X(max(rel(s["sweep_idx"]) - 10, 0)), rx1, CO["MSS"], 8, 5, 1.5)     # MSS
     # 五個價位的線：色塊內是亮線，往右到價格軸是淡虛線
-    for v, col, name in tags:
+    for v, col, name in tags:                                  # 只有價格軸上的那些拉線
         if name in ("NOW", "WATCH"):                          # 現價、要盯的價位：整張圖拉一條虛線
-            dash(Y(v), L, PR, GREY if name == "NOW" else ORANGE, 4 if name == "NOW" else 10, 5)
-        elif name.startswith("FVG"):
-            dash(Y(v), end, PR, SKY, 6, 5)
+            dash(Y(v), L, PR, col, 4 if name == "NOW" else 11, 5, 1.5 if name == "NOW" else 2)
+        elif name.startswith(("FVG", "OB")):
+            dash(Y(v), end, PR, col, 6, 5)
         else:
-            c = {"STOP": UP, "TARGET": DN, "SWEEP": PURPLE, "MSS": PURPLE}.get(name, SKY)
-            line(end, Y(v), rx1, Y(v), c, 2)
-            dash(Y(v), rx1, PR, c, 2, 5, 1)
+            line(rx0, Y(v), rx1, Y(v), col, 2)
+            dash(Y(v), rx1, PR, col, 2, 5, 1)
+
+    # 幫結構標籤找空位：不蓋 K 棒、不蓋色塊、彼此不疊；越靠左、越靠近它的價位越好
+    blocks = [(X(i) - cw * 0.45, Y(b["h"]) - 3, X(i) + cw * 0.45, Y(b["l"]) + 3) for i, b in enumerate(bars)]
+    starts = {}
+    for v, col, _, name in struct:
+        if name.startswith("FVG"):
+            starts[name] = X(max(rel(zones[0]["idx"] if ctx or blo is None else s["fvg_idx"]), 0)) - cw / 2
+        elif name.startswith("OB"):
+            ob_ = zones[0]["ob"] if ctx or not s.get("ob") else s["ob"]
+            starts[name] = X(max(rel(ob_[2]), 0)) - cw / 2
+        elif name == "SWEEP" and not ctx and s.get("ext_idx") is not None:
+            starts[name] = X(max(rel(s["ext_idx"]), 0))
+        else:
+            starts[name] = end
+    boxes = []
+    if not ctx and blo is not None:
+        boxes.append((fx0, Y(bhi), end, Y(blo)))
+    if not ctx and s.get("ob"):
+        boxes.append((X(max(rel(s["ob"][2]), 0)) - cw / 2, Y(s["ob"][1]), end, Y(s["ob"][0])))
+    for k, z in enumerate(zones):
+        boxes.append((X(max(rel(z["idx"]), 0)) - cw / 2, Y(z["hi"]), end, Y(z["lo"])))
+        if k == 0 and z["ob"]:
+            boxes.append((X(max(rel(z["ob"][2]), 0)) - cw / 2, Y(z["ob"][1]), end, Y(z["ob"][0])))
+    obstacles = blocks + boxes
+    order = sorted(struct, key=lambda t: -t[0])                # 價位高的排上面
+    widths = [tw(t[2], F_TAG) + 26 for t in order]
+    col_w = max(widths, default=0)                             # 全部同寬、靠左對齊成一直排
+
+    def column(x, avoid):
+        out, ymin, cost, far = [], T, 0, 0
+        for v, col, label, kind in order:
+            busy = [(y0, y1) for x0, y0, x1, y1 in avoid if x0 < x + col_w + 6 and x1 > x - 6]
+            free = [y for y in range(ymin, H - B - 33, 4) if not any(y0 < y + 34 and y1 > y - 2 for y0, y1 in busy)]
+            if not free:
+                return None
+            y = min(free, key=lambda yy: abs(yy + 16 - Y(v)))
+            out.append(((x, y, x + col_w, y + 32), v, col, label, kind))
+            cost += abs(y + 16 - Y(v))
+            far = max(far, abs(y + 16 - Y(v)))
+            ymin = y + 36
+        return cost, far, out
+
+    placed = []
+    if order:
+        if gutter:
+            best = column(8, [])
+        else:
+            tries = [column(x, obstacles) for x in range(L + 6, max(int(end - col_w), L + 6) + 1, 12) if x + col_w <= end]
+            tries = [t for t in tries if t and t[1] <= 170]      # 離自己的價位太遠就不算排得下
+            best = min(tries, key=lambda t: t[0] + (t[2][0][0][0] - L) * 0.6 * len(order), default=None)
+            if best is None:                                   # 圖內排不下：左邊加寬一欄，K 棒不縮
+                return ict_png(ch, gutter=int(col_w) + 30)
+        placed = best[2] if best else []
+    ch["_layout"] = {"labels": [p[0] for p in placed], "candles": blocks, "cw": cw, "gutter": gutter}
+    for (x0, y0, x1, y1), v, col, label, name in placed:       # 引線（畫在 K 棒後面）：標籤 → 它的價位 → 色塊
+        dim = tuple((c * 3 + b) // 4 for c, b in zip(col, BG))
+        tx = max(starts[name], L)
+        if x1 <= tx:
+            line(x1, y0 + 16, min(x1 + 10, tx), Y(v), col, 1.5)
+            dash(Y(v), min(x1 + 10, tx), tx, dim, 4, 5, 1.2)
+        else:
+            dash(Y(v), x1, end, dim, 4, 5, 1.2)
+            if not y0 <= Y(v) <= y1:
+                line((x0 + x1) / 2, y0 if Y(v) < y0 else y1, (x0 + x1) / 2, Y(v), col, 1.2)
 
     for i, b in enumerate(bars):                               # K 棒
         col = UP if b["c"] >= b["o"] else DN
@@ -1452,11 +1611,7 @@ def ict_png(ch):
         for y in range(T, H - B, 12):
             line(gx, y, gx, min(y + 6, H - B), ORANGE, 2)
         text(gx + 4, H - B - 32, "GAP", ORANGE, F_AXIS)
-    # 掃蕩極點三角形
     up = 1 if long else -1
-    if not ctx and s.get("ext_idx") is not None and rel(s["ext_idx"]) >= 0:
-        ex, ey = X(rel(s["ext_idx"])), Y(s["ext"])
-        d.polygon(P(ex, ey + 4 * up, ex - 8, ey + 17 * up, ex + 8, ey + 17 * up), fill=PURPLE)
     line(L, H - B, PR, H - B, BORDER)
     line(PR, T, PR, H - B, BORDER)
 
@@ -1475,9 +1630,90 @@ def ict_png(ch):
         x0, x1 = PR + 8, W - 8
         d.polygon(P(PR, Y(v), x0 + 2, ty + 7, x0 + 2, ty + 25), fill=col)        # 小尖角指到原本的價位
         d.rounded_rectangle(P(x0, ty, x1, ty + 32), radius=6 * K, fill=col)
-        text(x0 + 11, ty + 4, name, (255, 255, 255), F_TAG)
+        text(x0 + 11, ty + 4, name, INK(col), F_TAG)
         num = f"{v:,.0f}"
-        text(x1 - 11 - tw(num, F_TAG), ty + 4, num, (255, 255, 255), F_TAG, bold=True)
+        text(x1 - 11 - tw(num, F_TAG), ty + 4, num, INK(col), F_TAG, bold=True)
+
+    # SWEEP／PREV：文字找最近的空位（不蓋 K 棒、色塊、其他標籤），畫箭頭指過去
+    taken = obstacles + [p[0] for p in placed]
+    said = []
+    arrows = []
+    def hits(x1, y1, x2, y2, rects):                          # 線段有沒有穿過任何一塊
+        for k in range(21):
+            px, py = x1 + (x2 - x1) * k / 20, y1 + (y2 - y1) * k / 20
+            if any(r[0] - 3 <= px <= r[2] + 3 and r[1] - 3 <= py <= r[3] + 3 for r in rects):
+                return True
+        return False
+    def edge(x, y, w_, h_, ax, ay):                           # 箭頭從文字的哪一點出發
+        sx = min(max(ax, x + 6), x + w_ - 6)
+        sy = y if ay < y else y + h_ if ay > y + h_ else y + h_ / 2
+        if sy == y + h_ / 2:
+            sx = x if ax < x else x + w_
+        return sx, sy
+    for v, col, label, kind in notes:
+        word = label
+        if kind == "PREV":
+            hit = prev_at
+            if not hit:                                        # 那一根在圖的左邊以外：指向左緣並寫日期
+                when_ = str(s.get("tsrc") or "")[:5]
+                if len(when_) == 5 and when_[2] == "/":
+                    word = f"{label}  ({when_})"
+        else:
+            key_ = "l" if long else "h"
+            hit = [i for i in range(n) if abs(bars[i][key_] - v) < 0.5]
+            if s.get("ext_idx") is not None and 0 <= rel(s["ext_idx"]) < n and not ctx:
+                hit = [rel(s["ext_idx"])]
+            if not hit:                                        # 60分圖上是 5分的價位：指最後一根碰到它的
+                hit = [i for i in range(n) if bars[i]["l"] - 0.5 <= v <= bars[i]["h"] + 0.5]
+        ax, ay = X(hit[-1]) if hit else L + 2, Y(v)
+        w_, h_ = tw(word, F_TAG) + 8, 26
+        best = None
+        for gap in (6, 2):                                     # 先留寬一點的空隙，真的擠才貼近
+            y = T
+            while y <= H - B - h_:
+                near_ = [(x0, x1) for x0, y0, x1, y1 in taken if y0 < y + h_ + gap and y1 > y - gap]
+                x = L + 4
+                while x <= end - w_:
+                    if not any(x0 < x + w_ + gap and x1 > x - gap for x0, x1 in near_):
+                        dx, dy = x + w_ / 2 - ax, y + h_ / 2 - ay
+                        low_ = long != (kind == "PREV")        # 這個點是低點嗎（掃蕩點和目標在相反邊）
+                        away = dy > 0 if low_ else dy < 0      # 低點寫在下面、高點寫在上面比較直覺
+                        cost = abs(dx) * 0.8 + abs(dy) + (0 if away else 25) + (60 if abs(dy) < 20 and abs(dx) < w_ else 0)
+                        if best is None or cost < best[0]:
+                            sx_, sy_ = edge(x, y, w_, h_, ax, ay)
+                            box_ = [(x, y, x + w_, y + h_)]
+                            if hits(sx_, sy_, ax, ay, said) or any(hits(*a_, box_) for a_ in arrows):
+                                x += 6                        # 箭頭不穿過別的字，字也不壓在別的箭頭上
+                                continue
+                            best = (cost, x, y)
+                    x += 6
+                y += 4
+            if best:
+                break
+        if best is None:
+            if not gutter:
+                return ict_png(ch, gutter=int(w_) + 30)
+            best = (0, 8, max(T, min(ay - h_ / 2, H - B - h_)))
+        x, y = best[1], best[2]
+        rect = (x, y, x + w_, y + h_)
+        taken.append(rect)
+        said.append(rect)
+        # 箭頭：從文字最靠近的邊指到價位
+        sx, sy = edge(x, y, w_, h_, ax, ay)
+        arrows.append((sx, sy, ax, ay))
+        vx, vy = ax - sx, ay - sy
+        dist = max((vx * vx + vy * vy) ** 0.5, 1)
+        ux, uy = vx / dist, vy / dist
+        tipx, tipy = ax - ux * 4, ay - uy * 4
+        if dist > 12:
+            line(sx, sy, tipx - ux * 6, tipy - uy * 6, col, 2)
+        d.polygon(P(tipx, tipy, tipx - ux * 11 - uy * 6, tipy - uy * 11 + ux * 6, tipx - ux * 11 + uy * 6, tipy - uy * 11 - ux * 6), fill=col)
+        text(x + 4, y + 1, word, col, F_TAG, bold=True)
+    ch["_layout"]["notes"] = said
+    ch["_layout"]["arrows"] = arrows
+    for (x0, y0, x1, y1), v, col, label, name in placed:
+        d.rounded_rectangle(P(x0, y0, x1, y1), radius=6 * K, fill=col)
+        text(x0 + 13, y0 + 4, label, INK(col), F_TAG, bold=True)
 
     # 標題列：方向色牌＋時間，右邊是風險和風報比
     kind = {"SETUP": "SETUP ", "TEST": "TEST "}.get(ch.get("tag") or "", "")
@@ -1487,20 +1723,20 @@ def ict_png(ch):
         badge = f"NOW {'60M' if h1 else '5M'}"
         fill = {"bull": RED, "bear": GREEN}.get(now["bias"], (90, 96, 112))
     bw = tw(badge, F_HEAD) + 30
-    d.rounded_rectangle(P(L, 16, L + bw, 56), radius=8 * K, fill=fill)
-    text(L + 15, 20, badge, (255, 255, 255), F_HEAD, bold=True)
+    d.rounded_rectangle(P(HX, 16, HX + bw, 56), radius=8 * K, fill=fill)
+    text(HX + 15, 20, badge, (255, 255, 255), F_HEAD, bold=True)
     when = f"{ch.get('day', '')} {s.get('when', '')}".strip()
-    text(L + bw + 16, 22, when, TEXT, F_HEAD)
-    stats = [(now["stage"], TEXT)] if now else [("RISK ", MUTED), (f"{s['risk']:.0f}", TEXT), ("    RR ", MUTED), (f"1:{s['rr']:g}", TEXT)]
+    text(HX + bw + 16, 22, when, TEXT, F_HEAD)
+    stats = [(now["stage"], TEXT)] if now else [("RISK ", MUTED), (f"{s['risk']:.0f}", TEXT), ("    RR ", MUTED), ("-" if s.get("rr") is None else f"1:{s['rr']:g}", TEXT)]
     sx = W - 14 - sum(tw(a, F_HEAD) for a, _ in stats)
     for a, col in stats:
         text(sx, 22, a, col, F_HEAD)
         sx += tw(a, F_HEAD)
-    lx, ly = L + 2, 74                                         # 圖例
-    for kind, col, name in (("box", SKY, "FVG"), ("box", ORANGE, "OB"), ("tri", PURPLE, "SWEEP"), ("dash", GREY, "SWEPT"), ("dash", PURPLE, "MSS")):
+    lx, ly = HX + 2, 74                                         # 圖例
+    for kind, col, name in (("box", CO["FVG"], "FVG"), ("box", CO["OB"], "OB"), ("dash", CO["MSS"], "MSS")):
         if now:
             has = {"FVG": zones or blo is not None, "OB": (zones and zones[0]["ob"]) or s.get("ob"), "SWEEP": s.get("ext_idx") is not None,
-                   "SWEPT": s.get("pool") is not None, "MSS": s.get("pool") is not None}
+                   "PREV": s.get("pool") is not None, "MSS": s.get("pool") is not None}
             if not has[name]:
                 continue
         elif name == "OB" and not (zones and zones[0]["ob"] if ctx else s.get("ob")):
@@ -1508,14 +1744,15 @@ def ict_png(ch):
         if ctx and name not in ("FVG", "OB"):
             continue
         if kind == "box":
-            shade(lx, ly + 4, lx + 28, ly + 25, col, 80, 200)
+            shade(lx, ly + 4, lx + 28, ly + 25, col, 105, 255)
             d = ImageDraw.Draw(img)
         elif kind == "tri":
             d.polygon(P(lx + 14, ly + 15 - 10 * up, lx + 3, ly + 15 + 8 * up, lx + 25, ly + 15 + 8 * up), fill=col)
         else:
-            dash(ly + 15, lx, lx + 30, col, 3 if name == "MSS" else 7, 4, 2)
-        text(lx + 38, ly, name, MUTED, F_SUB)
-        lx += 38 + tw(name, F_SUB) + 30
+            dash(ly + 15, lx, lx + 30, col, 7, 4, 1.5)
+        shown = {"SWEEP": "SWEEP " + ("LOW" if long else "HIGH"), "PREV": "PREV " + ("LOW" if long else "HIGH")}.get(name, name)
+        text(lx + 38, ly, shown, MUTED, F_SUB)
+        lx += 38 + tw(shown, F_SUB) + 30
 
     out = img.convert("RGB").resize((W, H), Image.LANCZOS)
     buf = io.BytesIO()
@@ -2822,7 +3059,7 @@ def now_view(x, price):
         long = v["dir"] == "long"
         if v["stage"] == "armed":
             L += ["第4步 等回到進場價", f"　進場 {f0(v['entry'])}", f"　現價還差 {abs(price - v['entry']):.0f} 點",
-                  f"　出場價 {f0(v['stop'])}", f"　目標價 {f0(v['target'])}", *(["⚠️ 風險偏大 自己判斷"] if v.get("wide") else [])]
+                  f"　出場價 {f0(v['stop'])}", *x._target_lines(v), *(["⚠️ 風險偏大 自己判斷"] if v.get("wide") else [])]
         elif v.get("mss_idx") is None:
             left = max(x._c("FUT_ICT_MSS_BARS", 12) - (x.n - 1 - v["sweep_idx"]), 0)
             L += [f"第2步 等{'漲' if long else '跌'}回確認", "　前低跌破了" if long else "　前高衝過了",
@@ -2837,8 +3074,7 @@ def now_view(x, price):
             stage, draw = "4/4 WAIT ENTRY", s
             names = (("FVG HIGH", s["fvg"][1]), ("FVG LOW", s["fvg"][0]))
             tags += [(s["stop"], "STOP"), (s["ext"], "SWEEP"), (s["target"], "TARGET")] + [(v, k) for k, v in names]
-            if not any(abs(s["entry"] - v) < 0.5 for _, v in names):
-                tags.append((s["entry"], "ENTRY"))
+            tags.append((s["entry"], "ENTRY"))
         else:
             stage = "2/4 WAIT MSS" if s.get("mss_idx") is None else "3/4 WAIT FVG"
             draw = {k: v for k, v in s.items() if k not in ("entry", "stop", "target", "fvg", "ob")}
@@ -2846,9 +3082,9 @@ def now_view(x, price):
     if live:
         v = live[-1]
         L += [f"已進場 盯單中 {len(live)}筆", f"　{'做多' if v['dir'] == 'long' else '做空'} {f0(v['entry'])}",
-              f"　出場價 {f0(v['stop'])}", f"　目標價 {f0(v['target'])}"]
+              f"　出場價 {f0(v['stop'])}", f"　目標價 {'沒有參考點' if v['target'] is None else f0(v['target'])}"]
         if not s:
-            stage, draw = "IN TRADE", {"entry": v["entry"], "stop": v["stop"], "target": v["target"]}
+            stage, draw = "IN TRADE", {"entry": v["entry"], "stop": v["stop"], "target": v["target"], "tsrc": v.get("tsrc")}
             tags += [(v["entry"], "ENTRY"), (v["stop"], "STOP"), (v["target"], "TARGET")]
     if not s and not live:
         if not bias:
@@ -2878,8 +3114,16 @@ def now_view(x, price):
     if draw and draw.get("ext_idx") is not None:
         first = min(first, draw["ext_idx"] - 20)
     w0 = max(x.base, first)
+    if draw and draw.get("target") is not None:
+        w0 = x._prev_first(draw, w0)
     bars = [dict(b) for b in x.b5[w0 - x.base:]]
     day = (x.parent.b5[-1] if h1 else last)["day"]
+    tags = [t for t in tags if t[0] is not None]
+    if zones:
+        tags += [(zones[0]["hi"], "FVG HIGH"), (zones[0]["lo"], "FVG LOW")]
+    ob = (draw.get("ob") if draw else None) or (zones[0]["ob"] if zones else None)
+    if ob:
+        tags += [(ob[1], "OB HIGH"), (ob[0], "OB LOW")]
     ch = {"now": {"tags": tags, "stage": stage, "bias": bias}, "setup": draw, "start": w0, "bars": bars, "zones": zones,
           "tf": 60 if h1 else 5, "day": day, "tag": "", "gaps": [] if h1 else find_gaps(bars, x.official),
           "title": f"{'60分ICT' if h1 else '5分'} 現況圖　{day}"}
