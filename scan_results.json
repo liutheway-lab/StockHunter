@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-30 15:50",
- "data_date": "2026-12-30",
+ "generated_at": "2026-12-31 15:51",
+ "data_date": "2026-12-31",
  "layer": 2,
  "layer_name": "多頭",
  "active": [
@@ -16,63 +16,62 @@
   "breakout": [],
   "dry": [
    {
-    "code": "1513",
-    "name": "中興電",
-    "suffix": ".TW",
-    "industry": "電機機械",
-    "market": "上市",
-    "close": 145.0,
-    "key": 148.0,
-    "stop1": 138.5,
-    "target": 148.0,
-    "turnover": 192498160,
-    "score": 40.9,
-    "broke": false,
-    "vl_low": 171.0,
-    "vl_date": "10/12",
-    "vl_vol": 5078,
-    "vl_side": "壓"
-   },
-   {
     "code": "2002",
     "name": "中鋼",
     "suffix": ".TW",
     "industry": "鋼鐵工業",
     "market": "上市",
-    "close": 17.4,
-    "key": 17.85,
+    "close": 17.2,
+    "key": 17.7,
     "stop1": 17.1,
-    "target": 17.85,
-    "turnover": 339365552,
-    "score": 37.1,
+    "target": 17.7,
+    "turnover": 319562700,
+    "score": 63.0,
     "broke": false,
     "vl_low": 19.649999618530273,
     "vl_date": "10/14",
     "vl_vol": 103580,
     "vl_side": "壓"
+   },
+   {
+    "code": "1513",
+    "name": "中興電",
+    "suffix": ".TW",
+    "industry": "電機機械",
+    "market": "上市",
+    "close": 148.0,
+    "key": 149.0,
+    "stop1": 138.5,
+    "target": 149.0,
+    "turnover": 199518068,
+    "score": 39.9,
+    "broke": false,
+    "vl_low": 171.0,
+    "vl_date": "10/12",
+    "vl_vol": 5078,
+    "vl_side": "壓"
    }
   ]
  },
  "watch": {
-  "pullback": [
-   {
-    "code": "3293",
-    "name": "鈊象",
-    "suffix": ".TWO",
-    "industry": "文化創意業",
-    "market": "上櫃",
-    "close": 812.0,
-    "chase": 849.0,
-    "stop1": 789.0,
-    "target": 898.0,
-    "key": 849.0,
-    "days": 5,
-    "turnover": 1798533532,
-    "score": 13.9,
-    "prev": 818.0
-   }
-  ],
+  "pullback": [],
   "flag": [
+   {
+    "code": "6446",
+    "name": "藥華藥",
+    "suffix": ".TW",
+    "industry": "生技醫療業",
+    "market": "上市",
+    "close": 1445.0,
+    "chase": 1505.0,
+    "stop1": 1385.0,
+    "target": 1815.0,
+    "key": 1475.0,
+    "days": 4,
+    "turnover": 4080795376,
+    "score": 49.5,
+    "prev": 1425.0
+   },
    {
     "code": "9939",
     "name": "宏全",
@@ -84,10 +83,10 @@
     "stop1": 132.0,
     "target": 159.5,
     "key": 139.0,
-    "days": 5,
-    "turnover": 183865564,
-    "score": 34.0,
-    "prev": 134.0
+    "days": 6,
+    "turnover": 182155324,
+    "score": 35.4,
+    "prev": 136.0
    }
   ]
  },
