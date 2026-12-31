@@ -1437,6 +1437,8 @@ def ict_png(ch, gutter=0):
         if pair:
             lo_v, hi_v = min(t[0] for t in pair), max(t[0] for t in pair)
             merged.append(((lo_v + hi_v) / 2, pair[0][1], f"{zone}  {lo_v:,.0f}-{hi_v:,.0f}", zone))
+    for k, z in enumerate(zones[1:], 1):                       # 其他畫出來的缺口也各自標價
+        merged.append(((z["lo"] + z["hi"]) / 2, CO["FVG"], f"FVG  {z['lo']:,.0f}-{z['hi']:,.0f}", f"FVG{k}"))
     for v, col, name in struct:
         if name == "SWEEP":                                    # 掃過去最遠的地方
             merged.append((v, col, f"SWEEP {'LOW' if long else 'HIGH'}  {v:,.0f}", "SWEEP"))
@@ -1541,7 +1543,9 @@ def ict_png(ch, gutter=0):
     blocks = [(X(i) - cw * 0.45, Y(b["h"]) - 3, X(i) + cw * 0.45, Y(b["l"]) + 3) for i, b in enumerate(bars)]
     starts = {}
     for v, col, _, name in struct:
-        if name.startswith("FVG"):
+        if name[:3] == "FVG" and name[3:]:
+            starts[name] = X(max(rel(zones[int(name[3:])]["idx"]), 0)) - cw / 2
+        elif name.startswith("FVG"):
             starts[name] = X(max(rel(zones[0]["idx"] if ctx or blo is None else s["fvg_idx"]), 0)) - cw / 2
         elif name.startswith("OB"):
             ob_ = zones[0]["ob"] if ctx or not s.get("ob") else s["ob"]
