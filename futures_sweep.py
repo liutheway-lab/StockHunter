@@ -3159,6 +3159,12 @@ def now_view(x, price):
         w0 = x._prev_first(draw, w0)
     bars = [dict(b) for b in x.b5[w0 - x.base:]]
     day = (x.parent.b5[-1] if h1 else last)["day"]
+    if h1:                                                     # 還沒收的這一根 60分K 也畫上去（只畫圖，判斷仍等收盤）
+        c = x.parent.cur60
+        if c is not None and (c["key"][0], c["key"][1], c["t"]) != (last["day"], last["sess"], last["t"]):
+            bars.append({"day": c["key"][0], "sess": c["key"][1], "t": c["t"], "o": c["o"], "h": max(c["h"], price),
+                         "l": min(c["l"], price), "c": price, "v": c.get("v")})
+            L.append("最右邊那根還沒收")
     tags = [t for t in tags if t[0] is not None]
     if zones:
         tags += [(zones[0]["hi"], "FVG HIGH"), (zones[0]["lo"], "FVG LOW")]
