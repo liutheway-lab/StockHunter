@@ -641,6 +641,8 @@ class Ict:
         self.official = frozenset()       # 哪些 5分K 來自期交所檔案（完整資料）
         self._live = False                # False＝暖機（只記資料，不判斷）
         self._out60 = []                  # 60 分那套剛發出的通知
+        self._flips = []                  # 60 分方向翻多／翻空的通知（排在其他通知前面）
+        self.flip_told = set()            # 已經預告過「快翻了」的價位
         self.h1 = Ict60(eng, self) if self.HAS_H1 and _cfg("FUT_H1_ON", True) else None
 
     # ── 資料進來 ──
@@ -698,6 +700,7 @@ class Ict:
         if len(self.b60) > 600:
             self.b60, self.base60 = self.b60[300:], self.base60 + 300
         h, n = self.b60, self._c("FUT_ICT_HTF_N", 1)
+        was = self.bias
         k = len(h) - 1                                           # 本地編號；轉折的 idx 用絕對編號（k + base60）
         i = k - n
         if i >= n:
@@ -719,7 +722,34 @@ class Ict:
             self.bias, self.bias_lv, self.bias_t = "bull", max(s["level"] for s in up), h[k]["t"]
         elif dn:
             self.bias, self.bias_lv, self.bias_t = "bear", min(s["level"] for s in dn), h[k]["t"]
+        if self.HAS_H1 and self._live and was and self.bias != was:
+            self._flips.append(self._flip_card(done["c"]))
         self._on60(done)
+
+    # ── 多空轉換提醒 ──
+    def _flip_card(self, price):
+        bull = self.bias == "bull"
+        L = [f"🔄 60分翻{'多' if bull else '空'}了", f"收盤{'站上' if bull else '跌破'} {f0(self.bias_lv)}",
+             f"現價 {f0(price)}", f"之後只找做{'多' if bull else '空'}", f"⚠️ 手上{'空' if bull else '多'}單要注意"]
+        against = "short" if bull else "long"
+        for v in self.live + (self.h1.live if self.h1 is not None else []):
+            if v["dir"] == against:
+                L += ["", f"之前發的{'空' if bull else '多'}單", f"　進場 {f0(v['entry'])}", f"　出場價 {f0(v['stop'])}"]
+        return L
+
+    def _flip_warn(self, bar):
+        """60 分K 還沒收，但 5分K 已經收過會讓方向翻掉的價位：先講一聲（同一個價位只講一次）"""
+        if not self.HAS_H1 or not self.bias or not _cfg("FUT_FLIP_WARN", True):
+            return []
+        bull = self.bias == "bear"                               # 現在偏空 → 要注意的是翻多
+        lv = [s["level"] for s in self.sw60["hi" if bull else "lo"] if not s["broken"]
+              and ((bar["c"] > s["level"]) if bull else (bar["c"] < s["level"])) and (bull, s["level"]) not in self.flip_told]
+        if not lv:
+            return []
+        self.flip_told.update((bull, v) for v in lv)
+        v = max(lv) if bull else min(lv)
+        return [[f"⚠️ 可能要翻{'多' if bull else '空'}了", f"5分收盤{'站上' if bull else '跌破'} {f0(v)}", f"現價 {f0(bar['c'])}",
+                 f"60分收盤還在{'上' if bull else '下'}面", f"就會翻{'多' if bull else '空'}", f"手上{'空' if bull else '多'}單先小心"]]
 
     def _on60(self, c):
         """一根 60 分K 完成 → 交給 60 分那套 ICT"""
@@ -761,6 +791,9 @@ class Ict:
         if new.h1 is not None and self.h1 is not None:
             new.h1._carry(self.h1)
         new.charts, new.notes, new._live = self.charts, self.notes, self._live
+        new.flip_told = self.flip_told
+        if self._live and self.bias and new.bias != self.bias:    # 補資料後算出來方向不一樣，也要講
+            new.notes.append(new._flip_card(bars[-1]["c"]))
         return new
 
     def _carry(self, old):
@@ -794,7 +827,8 @@ class Ict:
         """一個盤結束：把組到一半的 60 分K 收掉；進行中的設定、還在盯的單都作廢（下一個盤重新來）"""
         self._live = True
         self._close60()
-        self.notes += self._drain_h1()
+        flips, self._flips = self._flips, []
+        self.notes += flips + self._drain_h1()
         self.notes += [self._cancel_card(s, "本盤收盤了") for s in self.setups if s.get("told")]
         self.setups, self.live = [], []
 
@@ -869,7 +903,8 @@ class Ict:
         if self.h1 is not None:
             out += self.h1._track_live(bar)                      # 60 分單的出場價／目標價用 5分K 盯，不用等整點
         out += self._drain_h1()
-        return out
+        flips, self._flips = self._flips, []
+        return flips + self._flip_warn(bar) + out
 
     def _need_bias(self, d):
         if not self._c("FUT_ICT_HTF_STRICT", True):
@@ -3057,6 +3092,8 @@ def now_view(x, price):
     live = [dict(v) for v in list(x.live)]
     s = setups[0] if setups else None
     L = [head, {"bull": "大方向偏多 只找做多", "bear": "大方向偏空 只找做空"}.get(bias, "大方向還不明")]
+    if bias and x.bias_lv is not None:
+        L.append(f"　{'站上' if bias == 'bull' else '跌破'} {f0(x.bias_lv)} 後翻{'多' if bias == 'bull' else '空'}")
     tags = [(price, "NOW")]
     zones, draw, stage = [], None, "NO BIAS"
     for v in setups:
